@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.os.SystemClock;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -14,8 +15,6 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.Spinner;
 import android.widget.TextView;
-
-import java.util.List;
 
 /** A single-content, local research worksheet. No accessibility reads or external clicks. */
 final class LocalResearchPage {
@@ -37,6 +36,7 @@ final class LocalResearchPage {
     private final Button generate;
     private final Button copy;
     private boolean resetting;
+    private long reviewRevision;
 
     LocalResearchPage(Activity activity, PageHost host) {
         this.activity = activity;
@@ -106,14 +106,17 @@ final class LocalResearchPage {
 
         card.addView(ui.text(R.string.review_draft_label, 13, R.color.text_secondary), ui.matchWrap(16));
         draft = ui.editText(R.string.review_draft_hint, false);
+        draft.setId(R.id.research_draft);
         draft.setMinLines(2);
         draft.setSaveEnabled(false);
         card.addView(draft, ui.matchWrap(4));
         generate = ui.secondaryButton(R.string.review_generate);
+        generate.setId(R.id.research_generate);
         generate.setMinHeight(ui.dp(48));
         generate.setOnClickListener(v -> chooseDraft());
         card.addView(generate, ui.matchWrap(8));
         copy = ui.primaryButton(R.string.review_copy);
+        copy.setId(R.id.research_copy);
         copy.setMinHeight(ui.dp(48));
         copy.setOnClickListener(v -> reviewCopy());
         card.addView(copy, ui.matchWrap(8));
@@ -127,12 +130,17 @@ final class LocalResearchPage {
         favorite.setOnItemSelectedListener(listener(this::refresh));
         notes.addTextChangedListener(UiKit.afterChange(value -> invalidateConfirmation()));
         topic.addTextChangedListener(UiKit.afterChange(value -> {
+            reviewRevision++;
             relevance.setText(R.string.review_match_idle);
             draft.setText("");
             refresh();
         }));
-        draft.addTextChangedListener(UiKit.afterChange(value -> refresh()));
+        draft.addTextChangedListener(UiKit.afterChange(value -> {
+            reviewRevision++;
+            refresh();
+        }));
         confirmed.setOnCheckedChangeListener((button, checked) -> {
+            reviewRevision++;
             if (!checked && !resetting) {
                 invalidateConfirmation();
             }
@@ -177,6 +185,7 @@ final class LocalResearchPage {
             return;
         }
         resetting = true;
+        reviewRevision++;
         confirmed.setChecked(false);
         like.setSelection(0);
         favorite.setSelection(0);
@@ -249,21 +258,13 @@ final class LocalResearchPage {
             host.toast(R.string.review_confirm_first, true);
             return;
         }
-        CommentAssistant.Result result = CommentAssistant.generate(notes.getText().toString(),
-                new CommentAssistant.Strategy(topic.getText().toString(), CommentAssistant.Direction.QUESTION));
-        List<CommentAssistant.Candidate> candidates = result.candidates;
-        if (candidates.isEmpty()) {
-            new AlertDialog.Builder(activity).setMessage(result.status)
-                    .setPositiveButton(android.R.string.ok, null).show();
+        String candidate = CurrentContentDraft.suggest(notes.getText().toString());
+        if (candidate.isEmpty()) {
+            host.toast(R.string.observation_draft_unavailable, true);
             return;
         }
-        String[] values = new String[candidates.size()];
-        for (int i = 0; i < candidates.size(); i++) {
-            values[i] = candidates.get(i).text;
-        }
-        new AlertDialog.Builder(activity).setTitle(R.string.review_choose)
-                .setItems(values, (dialog, which) -> draft.setText(values[which]))
-                .setNegativeButton(R.string.action_cancel, null).show();
+        draft.setText(candidate);
+        host.toast(R.string.observation_draft_ready, false);
     }
 
     private void reviewCopy() {
@@ -273,13 +274,17 @@ final class LocalResearchPage {
             host.toast(R.string.review_copy_rejected, true);
             return;
         }
+        CurrentContentDraft.Approval approval = new CurrentContentDraft.Approval(selectedPlatform(),
+                notes.getText().toString(), text, reviewRevision, SystemClock.elapsedRealtime());
         new AlertDialog.Builder(activity).setTitle(R.string.review_copy_title)
-                .setMessage(activity.getString(R.string.review_copy_message, text))
+                .setMessage(activity.getString(R.string.observation_copy_review,
+                        InteractionSession.normalize(notes.getText().toString(),
+                                InteractionSession.MAX_CONTEXT_CHARS), text))
                 .setNegativeButton(R.string.action_cancel, null)
                 .setPositiveButton(R.string.review_copy, (dialog, which) -> {
-                    if (!text.equals(draft.getText().toString())
-                            || !ManualReviewPolicy.canCopyDraft(selectedPlatform(),
-                            notes.getText().toString(), confirmed.isChecked(), text)) {
+                    if (!approval.consume(selectedPlatform(), notes.getText().toString(),
+                            draft.getText().toString(), reviewRevision, confirmed.isChecked(),
+                            SystemClock.elapsedRealtime())) {
                         host.toast(R.string.review_copy_rejected, true);
                         return;
                     }

@@ -313,11 +313,11 @@
     <string name="review_generate">生成与当前笔记相关的草稿</string>
     <string name="review_copy">审阅并复制草稿</string>
     <string name="review_clear">清空本条研究记录</string>
-    <string name="review_choose">选择评论草稿</string>
+
     <string name="review_confirm_first">请先补充笔记并亲自核对当前内容。</string>
     <string name="review_copy_rejected">笔记、确认或草稿无效，请重新核对并审阅内容。</string>
     <string name="review_copy_title">确认复制这一条草稿</string>
-    <string name="review_copy_message">%1$s\n\n请确认是你认可的真实观点。只复制到剪贴板，是否在平台发送由你本人决定。</string>
+
     <string name="review_copied">已复制；没有发布评论。</string>
     <string name="review_plan_summary">已选 %1$d 个平台 · 计划条数 %2$d · 顺序：%3$s</string>
     <string name="review_plan_limit">总计划超过100条，请缩小范围。预览版不会执行自动任务。</string>
@@ -332,9 +332,9 @@
     <string name="share_imported_source">已导入文本 · %1$s %2$s</string>
     <string name="share_link_only">仅收到链接，需补充内容笔记；未读取链接页面。</string>
     <string name="probe_title">单次页面结构检查</string>
-    <string name="probe_intro">仅用于页面适配验证。每次由本人发起，45秒内只检查一个指定应用窗口。只统计控件结构，不采集文字、截图、原始控件标识或坐标；不会点击、滑动或发布。</string>
+    <string name="probe_intro">45秒内由本人发起单次核对。先检查结构，再匹配短控件操作说明和状态；不主动读取页面正文或输入框文字，不保存原始说明、截图、原始标识或坐标。不点击、滑动、输入或发布。</string>
     <string name="probe_service_label">BK 页面结构检查（只读）</string>
-    <string name="probe_service_description">仅在本人明确发起单次检查时读取指定页面的脱敏结构。不会执行手势、点击、输入或发布。</string>
+    <string name="probe_service_description">本人发起单次检查后，读取指定页面脱敏结构及控件短操作、状态提示。不执行手势、点击、输入或发布。</string>
     <string name="probe_disconnected">只读检查服务未连接</string>
     <string name="probe_connected">只读检查服务已连接</string>
     <string name="probe_enable">打开系统设置授权只读检查</string>
@@ -350,8 +350,8 @@
     <string name="probe_expired">本次检查或结果已过期，请重新发起</string>
     <string name="probe_rejected">未取得有效窗口或完整安全上下文，已停止本次检查</string>
     <string name="probe_confirm_title">确认本次只读检查</string>
-    <string name="probe_selftest_consent">仅打开本应用自制模拟页并读取结构。模拟样本不能用来证明真实平台适配。</string>
-    <string name="probe_real_consent">请先确认你已准备好指定应用的公开内容页，然后手动返回该页。仅检查一次结构。请勿打开私聊、支付、登录、验证码或其他敏感页面；如果误采，请清空结果。</string>
+    <string name="probe_selftest_consent">仅打开本应用模拟页并核对结构及模拟控件状态，不是真实平台验证。</string>
+    <string name="probe_real_consent">请确认指定应用已准备好公开内容页，再手动返回。只检查一次结构及控件短状态提示。输入框和明确非视频页面不输出互动状态。不要打开私聊、支付、登录、验证码等敏感页面。</string>
     <string name="probe_confirm">确认开始单次检查</string>
     <string name="probe_switch_hint">请在45秒内手动切到指定公开内容页，完成后返回此页查看结果。</string>
     <string name="probe_settings_unavailable">系统无障碍设置无法打开。</string>
@@ -378,4 +378,19 @@
     <string name="probe_demo_title">本应用模拟页（自检）</string>
     <string name="probe_demo_body">这是独立的本机测试页面，不是任何社交平台。只读检查完成后请返回运行管理。</string>
     <string name="probe_demo_return">返回检查结果</string>
+    <string name="observation_negative_test">运行非视频模拟页自检</string>
+    <string name="observation_demo_input">模拟非视频输入框（无需输入）</string>
+    <string name="observation_demo_player">模拟播放控制</string>
+    <string name="observation_demo_comments">模拟评论入口</string>
+    <string name="observation_demo_liked">模拟已点赞</string>
+    <string name="observation_demo_unsaved">模拟未收藏</string>
+    <string name="observation_nonvideo">非视频或敏感页面，已拦截</string>
+    <string name="observation_candidate">视频页候选，尚需本人核对</string>
+    <string name="observation_unknown">证据不足</string>
+    <string name="observation_yes">控件声明已操作</string>
+    <string name="observation_no">控件声明未操作</string>
+    <string name="observation_result">页面：%1$s\n点赞：%2$s\n收藏：%3$s\n仅是采样时的可访问性提示，不代表实时状态或平台适配通过。</string>
+    <string name="observation_draft_unavailable">本条内容不足或需人工处理，未生成草稿。</string>
+    <string name="observation_draft_ready">草稿已生成，可修改；请本人审阅。</string>
+    <string name="observation_copy_review">确认对应的当前内容：\n%1$s\n\n待复制评论：\n%2$s\n\n只复制到剪贴板，不会自动发表。请返回原应用本人确认发布。</string>
 </resources>

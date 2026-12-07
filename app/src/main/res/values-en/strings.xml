@@ -313,11 +313,11 @@
     <string name="review_generate">Generate a draft based on these notes</string>
     <string name="review_copy">Review and copy draft</string>
     <string name="review_clear">Clear this item</string>
-    <string name="review_choose">Choose a draft</string>
+
     <string name="review_confirm_first">Enter notes and personally confirm the item first.</string>
     <string name="review_copy_rejected">Invalid notes, confirmation or draft. Please review again.</string>
     <string name="review_copy_title">Confirm copying this draft</string>
-    <string name="review_copy_message">%1$s\n\nConfirm that this is your own genuine opinion. It will only be copied to the clipboard. You decide whether to send it.</string>
+
     <string name="review_copied">Copied; no comment was published.</string>
     <string name="review_plan_summary">Platforms: %1$d · Planned items: %2$d · Order: %3$s</string>
     <string name="review_plan_limit">Plan exceeds 100 items. Reduce the scope. This preview does not run automatic tasks.</string>
@@ -332,9 +332,9 @@
     <string name="share_imported_source">Imported text · %1$s %2$s</string>
     <string name="share_link_only">Link only; add content notes. The linked page was not read.</string>
     <string name="probe_title">Single-page structure inspection</string>
-    <string name="probe_intro">For page adaptation review only. One explicitly requested app window is inspected within 45 seconds. Only structural counts are collected, never text, screenshots, raw control identifiers or coordinates. No taps, swipes or posting.</string>
+    <string name="probe_intro">One inspection requested by you within 45 seconds. Checks structure, then matches short accessible control action and state labels. Does not actively read page body text or input values, and does not retain raw labels, screenshots, identifiers or coordinates. No taps, swipes, input or posting.</string>
     <string name="probe_service_label">BK read-only page inspection</string>
-    <string name="probe_service_description">Reads redacted structure from a selected page only after an explicit single inspection request. Does not perform gestures, clicks, input or posting.</string>
+    <string name="probe_service_description">After one explicit inspection request, reads redacted structure and short control action and state labels. Does not perform gestures, clicks, input or posting.</string>
     <string name="probe_disconnected">Read-only inspection service disconnected</string>
     <string name="probe_connected">Read-only inspection service connected</string>
     <string name="probe_enable">Open system settings to authorize inspection</string>
@@ -350,8 +350,8 @@
     <string name="probe_expired">Request or result expired. Start a new inspection.</string>
     <string name="probe_rejected">No valid window or safe context. Inspection stopped.</string>
     <string name="probe_confirm_title">Confirm one read-only inspection</string>
-    <string name="probe_selftest_consent">Only the built-in sample page will be opened and inspected. Synthetic samples cannot prove real-platform compatibility.</string>
-    <string name="probe_real_consent">Prepare a public content page in the selected app, then return to it manually. One structural sample will be captured. Do not open private messages, payments, login, verification or other sensitive pages. Clear any mistaken sample.</string>
+    <string name="probe_selftest_consent">Opens only the own-app synthetic page and checks its structure and simulated control states. Not real-platform validation.</string>
+    <string name="probe_real_consent">Prepare the selected public content page, then return manually. One structural and control-state review only. No interaction states are reported for editable or identified non-video pages. Do not open messages, payment, login or verification pages.</string>
     <string name="probe_confirm">Confirm single inspection</string>
     <string name="probe_switch_hint">Switch manually to the selected public content page within 45 seconds, then return here.</string>
     <string name="probe_settings_unavailable">Accessibility settings could not be opened.</string>
@@ -378,4 +378,19 @@
     <string name="probe_demo_title">Own-app sample (self-test)</string>
     <string name="probe_demo_body">This is a local synthetic page, not a social platform. Return to Runtime after inspection.</string>
     <string name="probe_demo_return">Return to inspection result</string>
+    <string name="observation_negative_test">Run non-video sample self-test</string>
+    <string name="observation_demo_input">Synthetic non-video input (leave empty)</string>
+    <string name="observation_demo_player">Synthetic playback control</string>
+    <string name="observation_demo_comments">Synthetic comments control</string>
+    <string name="observation_demo_liked">Synthetic liked state</string>
+    <string name="observation_demo_unsaved">Synthetic not-saved state</string>
+    <string name="observation_nonvideo">Non-video or sensitive page blocked</string>
+    <string name="observation_candidate">Video-page candidate; review required</string>
+    <string name="observation_unknown">Insufficient evidence</string>
+    <string name="observation_yes">Control declares performed</string>
+    <string name="observation_no">Control declares not performed</string>
+    <string name="observation_result">Page: %1$s\nLike: %2$s\nFavorite: %3$s\nSnapshot accessibility clues only; not live state or verified platform support.</string>
+    <string name="observation_draft_unavailable">Not enough confirmed content, or manual handling required. No draft created.</string>
+    <string name="observation_draft_ready">Draft created. Edit and personally review it.</string>
+    <string name="observation_copy_review">Confirmed content:\n%1$s\n\nComment to copy:\n%2$s\n\nOnly copied to clipboard, never posted. Return to the original app and decide whether to publish.</string>
 </resources>

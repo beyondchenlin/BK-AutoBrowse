@@ -86,6 +86,11 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
             if (!walk(root, 0, request.target, builder)) {
                 return null;
             }
+            // Structural safety pass precedes the action-label pass. Never read editable fields
+            // or arbitrary page/body text. No raw action strings are retained or exported.
+            if (builder.mayReadActionDescriptions()) {
+                inspectActionDescriptions(root, 0, request.target, builder, new int[]{0});
+            }
             return builder.build(request.target, versionOf(request.target), request.synthetic);
         } finally {
             if (window != null) {
@@ -131,6 +136,47 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
             }
         }
         return true;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void inspectActionDescriptions(AccessibilityNodeInfo node, int depth,
+                                                  String target, PageStructure.Builder builder, int[] visited) {
+        if (depth > PageStructure.MAX_DEPTH || ++visited[0] > PageStructure.MAX_NODES) {
+            builder.incomplete();
+            return;
+        }
+        if (!node.isVisibleToUser()) {
+            return;
+        }
+        if (node.getPackageName() == null || !target.contentEquals(node.getPackageName())
+                || node.isEditable() || node.isPassword()) {
+            builder.blockNonVideo();
+            return;
+        }
+        // Only short semantic labels on accessible controls. No getText(), no caption scraping.
+        if (node.isClickable() || node.isCheckable()) {
+            CharSequence description = node.getContentDescription();
+            CharSequence state = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ? node.getStateDescription() : null;
+            builder.observeControl(description, state);
+        }
+        int children = node.getChildCount();
+        if (children > PageStructure.MAX_CHILDREN) {
+            builder.incomplete();
+            return;
+        }
+        for (int i = 0; i < children; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) {
+                builder.incomplete();
+                continue;
+            }
+            try {
+                inspectActionDescriptions(child, depth + 1, target, builder, visited);
+            } finally {
+                child.recycle();
+            }
+        }
     }
 
     @SuppressWarnings("deprecation")

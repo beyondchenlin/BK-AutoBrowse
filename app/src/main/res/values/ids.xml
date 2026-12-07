@@ -2,4 +2,7 @@
     <item name="research_notes" type="id"/>
     <item name="research_confirmed" type="id"/>
     <item name="research_share_source" type="id"/>
+    <item name="research_draft" type="id"/>
+    <item name="research_generate" type="id"/>
+    <item name="research_copy" type="id"/>
 </resources>

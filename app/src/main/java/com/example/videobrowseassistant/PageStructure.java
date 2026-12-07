@@ -19,9 +19,11 @@ final class PageStructure {
     final int scrollable;
     final boolean partial;
     final String fingerprint;
+    final PublicPageObservation observation;
 
     PageStructure(String target, String version, boolean synthetic, int nodes,
-                  int editable, int scrollable, boolean partial, String fingerprint) {
+                  int editable, int scrollable, boolean partial, String fingerprint,
+                  PublicPageObservation observation) {
         this.target = target;
         this.version = version;
         this.synthetic = synthetic;
@@ -30,6 +32,7 @@ final class PageStructure {
         this.scrollable = scrollable;
         this.partial = partial;
         this.fingerprint = fingerprint;
+        this.observation = observation;
     }
 
     static final class Builder {
@@ -38,6 +41,7 @@ final class PageStructure {
         private int editable;
         private int scrollable;
         private boolean partial;
+        private final PublicPageObservation.Builder semantic = new PublicPageObservation.Builder();
 
         boolean canVisit(int depth) {
             if (depth > MAX_DEPTH || nodes >= MAX_NODES) {
@@ -70,12 +74,27 @@ final class PageStructure {
             partial = true;
         }
 
+        boolean mayReadActionDescriptions() {
+            return !partial && editable == 0 && nodes > 0;
+        }
+
+        void observeControl(CharSequence description, CharSequence state) {
+            semantic.observe(description, state);
+        }
+
+        void blockNonVideo() {
+            semantic.block();
+        }
+
         PageStructure build(String target, String version, boolean synthetic) {
             if (nodes == 0 || target == null || version == null || version.isEmpty()) {
                 return null;
             }
+            if (editable > 0) {
+                semantic.block();
+            }
             return new PageStructure(target, version, synthetic, nodes, editable, scrollable,
-                    partial, digest(shape.toString()));
+                    partial, digest(shape.toString()), semantic.finish(partial));
         }
     }
 

@@ -30,6 +30,7 @@ final class PageProbePage {
     private final TextView detail;
     private final Button arm;
     private final Button selfTest;
+    private final Button negativeTest;
     private final Button export;
 
     PageProbePage(Activity activity, PageHost host) {
@@ -61,12 +62,16 @@ final class PageProbePage {
         card.addView(target, ui.matchWrap(4));
         arm = ui.primaryButton(R.string.probe_arm);
         arm.setMinHeight(ui.dp(48));
-        arm.setOnClickListener(v -> confirmArm(false));
+        arm.setOnClickListener(v -> confirmArm(false, false));
         card.addView(arm, ui.matchWrap(8));
         selfTest = ui.secondaryButton(R.string.probe_selftest);
         selfTest.setMinHeight(ui.dp(48));
-        selfTest.setOnClickListener(v -> confirmArm(true));
+        selfTest.setOnClickListener(v -> confirmArm(true, false));
         card.addView(selfTest, ui.matchWrap(8));
+        negativeTest = ui.secondaryButton(R.string.observation_negative_test);
+        negativeTest.setMinHeight(ui.dp(48));
+        negativeTest.setOnClickListener(v -> confirmArm(true, true));
+        card.addView(negativeTest, ui.matchWrap(8));
         captureState = ui.badge(R.string.probe_idle, 12);
         card.addView(captureState, ui.matchWrap(12));
         detail = ui.text("", 12, R.color.text_body);
@@ -95,7 +100,7 @@ final class PageProbePage {
         }
     }
 
-    private void confirmArm(boolean synthetic) {
+    private void confirmArm(boolean synthetic, boolean nonVideo) {
         int index = target.getSelectedItemPosition();
         if (!synthetic && (index < 0 || index >= platforms.length)) {
             return;
@@ -112,7 +117,8 @@ final class PageProbePage {
                     }
                     refresh();
                     if (synthetic) {
-                        activity.startActivity(new Intent(activity, PageProbeDemoActivity.class));
+                        activity.startActivity(new Intent(activity, PageProbeDemoActivity.class)
+                                .putExtra("nonvideo", nonVideo));
                     } else {
                         host.toast(R.string.probe_switch_hint, true);
                     }
@@ -147,15 +153,29 @@ final class PageProbePage {
         ui.setEnabledLook(arm, connected && status != PageProbeState.Status.ARMED
                 && status != PageProbeState.Status.CAPTURING);
         ui.setEnabledLook(selfTest, arm.isEnabled());
+        ui.setEnabledLook(negativeTest, arm.isEnabled());
         ui.setEnabledLook(export, connected && PageProbeEvidence.exportable(result));
     }
 
     private String describe(PageStructure sample) {
         String source = sample.synthetic ? activity.getString(R.string.probe_demo_title)
                 : TaskPage.platformName(activity, sample.target);
-        return activity.getString(R.string.probe_result, source, sample.version,
+        String structure = activity.getString(R.string.probe_result, source, sample.version,
                 sample.nodes, sample.editable, sample.scrollable, sample.fingerprint,
                 activity.getString(sample.partial ? R.string.probe_partial : R.string.probe_complete));
+        PublicPageObservation observation = sample.observation;
+        int page = observation.page == PublicPageObservation.Page.NON_VIDEO
+                ? R.string.observation_nonvideo
+                : observation.page == PublicPageObservation.Page.VIDEO_CANDIDATE
+                ? R.string.observation_candidate : R.string.observation_unknown;
+        return structure + "\n" + activity.getString(R.string.observation_result,
+                activity.getString(page), value(observation.like), value(observation.favorite));
+    }
+
+    private String value(PublicPageObservation.Value value) {
+        return activity.getString(value == PublicPageObservation.Value.YES
+                ? R.string.observation_yes : value == PublicPageObservation.Value.NO
+                ? R.string.observation_no : R.string.observation_unknown);
     }
 
     void clear() {
