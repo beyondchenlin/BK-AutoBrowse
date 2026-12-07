@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows"
+    android:packageNames="com.ss.android.ugc.aweme,com.smile.gifmaker,com.xingin.xhs,com.tencent.mm"
+    android:canPerformGestures="false"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/probe_service_description"
+    android:notificationTimeout="100"
+    android:settingsActivity="com.example.videobrowseassistant.MainActivity" />

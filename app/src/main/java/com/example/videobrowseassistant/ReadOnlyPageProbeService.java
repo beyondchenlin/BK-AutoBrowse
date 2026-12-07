@@ -1,0 +1,166 @@
+package com.example.videobrowseassistant;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.app.KeyguardManager;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** A one-shot diagnostics service. It never dispatches gestures or invokes node actions. */
+public final class ReadOnlyPageProbeService extends AccessibilityService {
+    static final PageProbeState STATE = new PageProbeState();
+
+    @Override
+    protected void onServiceConnected() {
+        super.onServiceConnected();
+        List<String> packages = new ArrayList<>();
+        for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
+            packages.add(platform.packageName);
+        }
+        packages.add(getPackageName());
+        AccessibilityServiceInfo info = getServiceInfo();
+        if (info == null) {
+            STATE.disconnect();
+            return;
+        }
+        info.packageNames = packages.toArray(new String[0]);
+        info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
+        setServiceInfo(info);
+        STATE.connect();
+    }
+
+    @Override
+    public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                || event.getPackageName() == null) {
+            return;
+        }
+        String eventClass = event.getClassName() == null ? "" : event.getClassName().toString();
+        PageProbeState.Request request = STATE.take(event.getPackageName().toString(), eventClass,
+                SystemClock.elapsedRealtime());
+        if (request == null) {
+            return;
+        }
+        PageStructure sample = null;
+        try {
+            sample = capture(request, event.getWindowId());
+        } catch (RuntimeException ignored) {
+            // A stale or inaccessible window is a rejected sample, never a retry.
+        } finally {
+            STATE.finish(request, sample, SystemClock.elapsedRealtime());
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private PageStructure capture(PageProbeState.Request request, int eventWindowId) {
+        PowerManager power = getSystemService(PowerManager.class);
+        KeyguardManager keyguard = getSystemService(KeyguardManager.class);
+        if (power == null || !power.isInteractive() || keyguard == null || keyguard.isKeyguardLocked()) {
+            return null;
+        }
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) {
+            return null;
+        }
+        AccessibilityWindowInfo window = null;
+        try {
+            if (!request.target.contentEquals(root.getPackageName() == null ? "" : root.getPackageName())
+                    || root.getWindowId() != eventWindowId || !root.isVisibleToUser()) {
+                return null;
+            }
+            window = root.getWindow();
+            if (window == null || window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION
+                    || !window.isActive() || !window.isFocused()) {
+                return null;
+            }
+            PageStructure.Builder builder = new PageStructure.Builder();
+            if (!walk(root, 0, request.target, builder)) {
+                return null;
+            }
+            return builder.build(request.target, versionOf(request.target), request.synthetic);
+        } finally {
+            if (window != null) {
+                window.recycle();
+            }
+            root.recycle();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean walk(AccessibilityNodeInfo node, int depth, String target,
+                                PageStructure.Builder builder) {
+        if (!builder.canVisit(depth)) {
+            return true;
+        }
+        if (!node.isVisibleToUser()) {
+            return true;
+        }
+        if (node.getPackageName() == null || !target.contentEquals(node.getPackageName())) {
+            builder.incomplete();
+            return true;
+        }
+        if (node.isPassword()) {
+            return false;
+        }
+        int children = node.getChildCount();
+        builder.add(node.getClassName(), depth, children, node.isEditable(), node.isScrollable());
+        for (int i = 0; i < Math.min(children, PageStructure.MAX_CHILDREN); i++) {
+            if (!builder.canVisit(depth + 1)) {
+                break;
+            }
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child == null) {
+                builder.incomplete();
+                continue;
+            }
+            try {
+                if (!walk(child, depth + 1, target, builder)) {
+                    return false;
+                }
+            } finally {
+                child.recycle();
+            }
+        }
+        return true;
+    }
+
+    @SuppressWarnings("deprecation")
+    private String versionOf(String target) {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(target, 0);
+            long code = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? info.getLongVersionCode() : info.versionCode;
+            String name = info.versionName == null ? "" : info.versionName.trim();
+            String version = name + " (" + code + ")";
+            return version.length() <= 80 ? version : "";
+        } catch (PackageManager.NameNotFoundException exception) {
+            return "";
+        }
+    }
+
+    @Override
+    public void onInterrupt() {
+        STATE.clear();
+    }
+
+    @Override
+    public boolean onUnbind(android.content.Intent intent) {
+        STATE.disconnect();
+        return super.onUnbind(intent);
+    }
+
+    @Override
+    public void onDestroy() {
+        STATE.disconnect();
+        super.onDestroy();
+    }
+}

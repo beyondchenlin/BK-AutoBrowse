@@ -63,6 +63,24 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
+        <activity
+            android:name=".PageProbeDemoActivity"
+            android:exported="false" />
+
+        <service
+            android:name=".ReadOnlyPageProbeService"
+            android:description="@string/probe_service_description"
+            android:exported="true"
+            android:label="@string/probe_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/read_only_page_probe_config" />
+        </service>
+
         <receiver
             android:name=".SessionCommandReceiver"
             android:exported="false" />

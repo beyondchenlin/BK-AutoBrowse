@@ -68,6 +68,7 @@ public class MainActivity extends Activity implements PageHost {
     private InteractionPage interactionPage;
     private LocalResearchPage localResearchPage;
     private RuntimePage runtimePage;
+    private PageProbePage pageProbePage;
     private StatsPage statsPage;
     private Boolean lastKnownServiceEnabled;
     private boolean startPendingNotificationPermission;
@@ -195,6 +196,7 @@ public class MainActivity extends Activity implements PageHost {
             shareDialog.dismiss();
         }
         interactionPage.shutdown();
+        pageProbePage.clear();
         unregisterBackCallback();
         preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener);
         super.onDestroy();
@@ -270,10 +272,12 @@ public class MainActivity extends Activity implements PageHost {
         interactionPage = new InteractionPage(this, this);
         localResearchPage = new LocalResearchPage(this, this);
         runtimePage = new RuntimePage(this, this);
+        pageProbePage = new PageProbePage(this, this);
         statsPage = new StatsPage(this, this);
 
         root.addView(statusCards.serviceCard, ui.matchWrap(12));
         root.addView(runtimePage.settingsCard, ui.matchWrap(12));
+        root.addView(pageProbePage.card, ui.matchWrap(12));
         root.addView(taskPage.settingsCard, ui.matchWrap(12));
         root.addView(taskPage.targetingCard, ui.matchWrap(12));
         root.addView(interactionPage.commentCard, ui.matchWrap(12));
@@ -316,6 +320,9 @@ public class MainActivity extends Activity implements PageHost {
         if (currentPage == Page.INTERACTION && page != Page.INTERACTION) {
             localResearchPage.clear();
         }
+        if (currentPage == Page.RUNTIME && page != Page.RUNTIME) {
+            pageProbePage.clear();
+        }
         currentPage = page == null ? Page.HOME : page;
         applyPageVisibility();
         refreshAll();
@@ -330,6 +337,7 @@ public class MainActivity extends Activity implements PageHost {
         UiKit.setVisible(statusCards.serviceCard, false);
         UiKit.setVisible(statusCards.sessionCard, home || currentPage == Page.RUNTIME);
         UiKit.setVisible(runtimePage.settingsCard, currentPage == Page.RUNTIME);
+        UiKit.setVisible(pageProbePage.card, currentPage == Page.RUNTIME);
         UiKit.setVisible(runtimePage.diagnosticsCard, currentPage == Page.RUNTIME);
         UiKit.setVisible(taskPage.settingsCard, currentPage == Page.TASK);
         UiKit.setVisible(taskPage.targetingCard, false);
@@ -413,6 +421,7 @@ public class MainActivity extends Activity implements PageHost {
         taskPage.refresh();
         interactionPage.refresh();
         runtimePage.refresh();
+        pageProbePage.refresh();
         statsPage.refresh();
     }
 
