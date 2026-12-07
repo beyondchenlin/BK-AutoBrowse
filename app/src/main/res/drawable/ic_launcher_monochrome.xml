@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Themed-icon layer (Android 13+): alpha only, tinted by the launcher. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#FF000000"
-        android:pathData="M40,34 L40,74 L48,74 L48,63 L56,63 L64,74 L74,74 L63,58 L73,46 L63,46 L48,58 L48,34Z" />
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.86"
+        android:scaleY="0.86" android:translateX="-4">
+        <path android:fillColor="#FF000000" android:fillType="evenOdd"
+            android:pathData="M25,34 L42,34 Q53,34 53,44 Q53,50 47,53 Q55,56 55,65 Q55,74 43,74 L25,74 Z M33,42 L33,50 L41,50 Q45,50 45,46 Q45,42 41,42 Z M33,58 L33,66 L42,66 Q47,66 47,62 Q47,58 42,58 Z M61,34 L69,34 L69,50 L82,34 L92,34 L75,54 L92,74 L82,74 L69,58 L69,74 L61,74 Z" />
+    </group>
 </vector>

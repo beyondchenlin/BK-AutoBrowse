@@ -18,12 +18,12 @@ android {
     compileSdk 36
 
     defaultConfig {
-        applicationId 'com.example.videobrowseassistant'
+        applicationId 'com.bk.autobrowse'
         minSdk 26
         targetSdk 36
         // CI passes -PappVersionCode=<run number>; local builds use the checked-in baseline.
-        versionCode((project.findProperty('appVersionCode') ?: '14') as Integer)
-        versionName '0.8.0'
+        versionCode((project.findProperty('appVersionCode') ?: '30') as Integer)
+        versionName '0.2.0-preview'
     }
 
     signingConfigs {

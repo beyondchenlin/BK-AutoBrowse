@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Video Browse Assistant</string>
+    <string name="app_name">BK Content Assistant</string>
     <string name="app_subtitle">Runs per-platform tasks and switches apps when each is done</string>
-    <string name="app_badge">Beta</string>
-    <string name="service_label">Video Browse Assistant accessibility service</string>
+    <string name="app_badge">Preview</string>
+    <string name="service_label">BK Content Assistant accessibility service</string>
     <string name="service_description">Only after you enable it and start a task, the service switches apps through your queue and swipes up. With content targeting on, it reads the accessible text of the current target video page and decides locally whether to stay or skip. Reading text for comments always needs an explicit request from the notification.</string>
     <string name="accessibility_service_description">Video Browse Assistant watches window changes and performs swipes. Content targeting, once you turn it on, reads the accessible text of the current target video page and filters it on this device by your wanted/unwanted topics. It never uploads page content, never reads accounts or messages and never posts comments by itself.</string>
     <string name="page_home">Overview</string>

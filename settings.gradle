@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "VideoBrowseAssistant"
+rootProject.name = "BK-AutoBrowse"
 include(":app")
