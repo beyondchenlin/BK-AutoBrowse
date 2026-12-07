@@ -10,14 +10,14 @@ android {
     // 命名空间
     namespace = "com.ltx"
     // 编译时使用的Android SDK版本
-    compileSdk = 37
+    compileSdk = 36
     defaultConfig {
         // 应用ID: 包名
         applicationId = "com.bk.autobrowse"
         // 最低支持SDK版本
         minSdk = 26
         // 目标设备的SDK版本
-        targetSdk = 37
+        targetSdk = 36
         // 版本号
         versionCode = 21
         // 二开版本
