@@ -19,11 +19,17 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-      - name: Install compile SDK
+      - name: Install Android compile SDK from runner command-line tools
+        shell: bash
         run: |
-          sdkmanager --install 'platforms;android-37' 'build-tools;36.0.0'
+          set -e
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install 'platforms;android-37' 'build-tools;36.0.0'
       - name: Build and run unit tests
         run: |
           chmod +x gradlew
