@@ -1,20 +1,34 @@
-*.iml
-.gradle
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
-.DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
-local.properties
-# Local CI downloads are not source
-.artifacts/
+# Build outputs and caches
+/build/
+/app/build/
+/.gradle/
+/build-logs/
+*.apk
+!/VideoBrowseAssistant.apk
+*.aab
 
-# Emulator-only fixtures, screenshots, and test signing keys
-test-evidence/
+# Local machine files
+local.properties
+.DS_Store
+.idea/
+*.iml
+/captures/
+
+# Signing material (see keystore.properties.example)
+keystore.properties
+*.jks
+*.keystore
+/release/
+
+# Backups created during refactors
+/_backup/
+
+# Server-side credentials and mutable model-profile state must not enter source control.
+gateway/.env
+gateway/config/model-profiles.json
+gateway/node_modules/
+
+# Local validation and private authorization evidence
+/.bk-local/
+/test-evidence/
+/.artifacts/

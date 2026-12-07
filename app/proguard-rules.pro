@@ -1,18 +1,9 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
+# R8 configuration for release builds.
 #
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
-
-# Shizuku: 防止反射方法及跨进程Provider被混淆
--keep class rikka.shizuku.Shizuku { *; }
--keep class rikka.shizuku.ShizukuRemoteProcess { *; }
--keep class rikka.shizuku.ShizukuProvider { *; }
-
-# 无障碍服务: 保证系统能反射实例化服务
--keep class com.ltx.service.AutoSlideService { *; }
-
-# 崩溃定位: 保留源文件及行号
+# Components (MainActivity, AutoSwipeAccessibilityService, SessionCommandReceiver) are referenced
+# from the manifest and kept automatically. The app uses no reflection, serialization or JNI, and
+# org.json is part of the Android framework, so no extra keep rules are required today.
+#
+# Keep source file names and line numbers so crash reports from release builds stay readable.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
