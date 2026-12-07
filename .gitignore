@@ -13,3 +13,5 @@
 .externalNativeBuild
 .cxx
 local.properties
+# Local CI downloads are not source
+.artifacts/

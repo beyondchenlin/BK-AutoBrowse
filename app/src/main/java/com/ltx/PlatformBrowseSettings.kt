@@ -32,8 +32,9 @@ object PlatformBrowseSettings {
      * This is deliberately conservative: unknown/self-drawn pages are blocked.
      * Content is inspected in memory only; nothing is logged or uploaded.
      */
-    fun isWechatVideoFeed(root: AccessibilityNodeInfo?): Boolean {
+    fun isWechatVideoFeed(root: AccessibilityNodeInfo?, windowClassName: String?): Boolean {
         if (root == null || root.packageName?.toString() != "com.tencent.mm") return false
+        if (!PlatformBrowsePolicy.isWechatFinderWindow(windowClassName)) return false
         var sawFeedContext = false
         var sawEngagementControls = false
         val queue = ArrayDeque<AccessibilityNodeInfo>()

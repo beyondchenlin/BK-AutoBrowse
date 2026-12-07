@@ -21,6 +21,14 @@ class PlatformBrowsePolicyTest {
         assertFalse(PlatformBrowsePolicy.isAllowedPackage(true, setOf(douyin), null))
     }
 
+    @Test fun chatLauncherIsNeverTreatedAsVideoChannel() {
+        assertFalse(PlatformBrowsePolicy.isWechatFinderWindow(null))
+        assertFalse(PlatformBrowsePolicy.isWechatFinderWindow("com.tencent.mm.ui.LauncherUI"))
+        assertFalse(PlatformBrowsePolicy.isWechatFinderWindow("com.tencent.mm.ui.ChattingUI"))
+        assertTrue(PlatformBrowsePolicy.isWechatFinderWindow(
+            "com.tencent.mm.plugin.finder.ui.FinderHomeUI"))
+    }
+
     @Test fun boundedSessionAlwaysStopsAtCap() {
         assertTrue(PlatformBrowsePolicy.withinBudget(0, 0))
         assertTrue(PlatformBrowsePolicy.withinBudget(1_799_999, 99))

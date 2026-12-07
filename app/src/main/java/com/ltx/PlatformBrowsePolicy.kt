@@ -17,6 +17,13 @@ object PlatformBrowsePolicy {
         Target("小红书", "com.xingin.xhs")
     )
 
+    /** Only a Finder-specific WeChat window is eligible, never the chat launcher. */
+    fun isWechatFinderWindow(windowClassName: String?): Boolean {
+        if (windowClassName.isNullOrBlank()) return false
+        return windowClassName.contains("finder", ignoreCase = true) &&
+            !windowClassName.contains("LauncherUI", ignoreCase = true)
+    }
+
     const val MAX_SESSION_MS: Long = 30L * 60L * 1000L
     const val MAX_SLIDE_ATTEMPTS: Int = 100
 

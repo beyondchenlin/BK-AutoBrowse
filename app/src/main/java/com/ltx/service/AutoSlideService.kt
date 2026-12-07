@@ -63,6 +63,7 @@ class AutoSlideService : AccessibilityService() {
     private var isGestureActive = false
     private var scopedStartedAtMs = 0L
     private var scopedSlideAttempts = 0
+    private var lastWechatWindowClass: String? = null
 
     /* 自动滑动主循环 */
     private val slideRunnable = Runnable { runSlide() }
@@ -79,7 +80,7 @@ class AutoSlideService : AccessibilityService() {
             )
             // Fail closed. WeChat needs feed cues because chats share its package.
             val feedRecognized = pkg != "com.tencent.mm" ||
-                PlatformBrowseSettings.isWechatVideoFeed(root)
+                PlatformBrowseSettings.isWechatVideoFeed(root, lastWechatWindowClass)
             if (!PlatformBrowsePolicy.withinBudget(elapsed, scopedSlideAttempts) ||
                 !permitted || !feedRecognized || currentDirection != DIRECTION_DOWN
             ) {
@@ -219,7 +220,13 @@ class AutoSlideService : AccessibilityService() {
         handler.removeCallbacks(slideRunnable)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            lastWechatWindowClass = if (event.packageName?.toString() == "com.tencent.mm") {
+                event.className?.toString()
+            } else null
+        }
+    }
 
     override fun onInterrupt() = Unit
 
