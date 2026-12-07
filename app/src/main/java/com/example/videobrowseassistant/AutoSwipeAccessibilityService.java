@@ -29,7 +29,6 @@ import java.util.Random;
  */
 public class AutoSwipeAccessibilityService extends AccessibilityService
         implements SessionCommands.Handler, CommentWorkflow.Listener {
-    private static final long SERVICE_CONNECT_GRACE_MS = 10L * 1000L;
     private static final long APP_SWITCH_TIMEOUT_MS = 15L * 1000L;
     private static final long CONTENT_ANALYSIS_DELAY_MS = 750L;
     private static final int IDLE_EVENT_TYPES = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
@@ -94,20 +93,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         ensureInitialized();
         notifications.createChannel();
 
-        long startedAt = SessionStore.startedAt(preferences);
-        long elapsed = startedAt <= 0L ? Long.MAX_VALUE : System.currentTimeMillis() - startedAt;
-        boolean sessionCanSurviveReconnect = SessionStore.isRunning(preferences)
-                && elapsed >= 0L
-                && elapsed < SERVICE_CONNECT_GRACE_MS;
-        if (sessionCanSurviveReconnect && startFromPreferences(true)) {
-            Diagnostics.info(this, "无障碍服务已重新连接，多平台任务等待 "
-                    + Platform.labelFor(runner.targetPackage()) + " 回到前台。");
-        } else {
-            SessionStore.stop(preferences, "", false, System.currentTimeMillis());
-            teardownLocalState();
-            Diagnostics.info(this, "无障碍服务已连接，等待用户启动会话。");
-            notifications.publish(preferences, getString(R.string.notification_connected_idle));
-        }
+        SessionStore.stop(preferences, "", false, System.currentTimeMillis());
+        teardownLocalState();
+        Diagnostics.info(this, "无障碍服务重新连接；旧会话已结束。");
+        notifications.publish(preferences, getString(R.string.notification_connected_idle));
         SessionCommands.register(this);
     }
 
@@ -209,6 +198,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         SessionRunner restored = SessionRunner.restore(preferences);
         if (restored == null) {
             stopSession(getString(R.string.summary_invalid_queue), false, true);
+            return false;
+        }
+        if (!PreviewPlatformPolicy.isAutomaticTaskApproved(restored.queue())) {
+            stopSession(getString(R.string.preview_automatic_pending), false, true);
             return false;
         }
         long remaining = restored.remainingMs(System.currentTimeMillis());
@@ -370,6 +363,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
     private boolean canAct() {
         return runner != null
+                && PreviewPlatformPolicy.isAutomaticPageApproved(runner.targetPackage())
                 && targetInForeground
                 && !gestureInFlight
                 && SessionStore.isRunning(preferences)

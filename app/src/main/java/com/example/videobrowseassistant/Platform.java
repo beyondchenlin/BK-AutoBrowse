@@ -32,7 +32,7 @@ enum Platform {
             R.string.platform_kwai, R.string.platform_hint_kwai),
     X("com.twitter.android", "X", true,
             R.string.platform_x, R.string.platform_hint_x),
-    REDNOTE("com.xingin.xhs", "REDnote", true,
+    REDNOTE("com.xingin.xhs", "小红书", true,
             R.string.platform_rednote, R.string.platform_hint_rednote);
 
     final String packageName;

@@ -1,0 +1,270 @@
+package com.example.videobrowseassistant;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.view.View;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.Spinner;
+import android.widget.TextView;
+
+import java.util.List;
+
+/** A single-content, local research worksheet. No accessibility reads or external clicks. */
+final class LocalResearchPage {
+    final LinearLayout card;
+    private final Activity activity;
+    private final PageHost host;
+    private final UiKit ui;
+    private final Platform[] platforms = PreviewPlatformPolicy.researchPlatforms();
+    private final Spinner platform;
+    private final EditText notes;
+    private final EditText topic;
+    private final EditText draft;
+    private final CheckBox confirmed;
+    private final Spinner like;
+    private final Spinner favorite;
+    private final TextView observations;
+    private final TextView relevance;
+    private final Button generate;
+    private final Button copy;
+    private boolean resetting;
+
+    LocalResearchPage(Activity activity, PageHost host) {
+        this.activity = activity;
+        this.host = host;
+        this.ui = host.ui();
+        card = ui.card();
+        card.addView(ui.sectionTitle(R.string.review_title), ui.matchWrap(0));
+        card.addView(ui.hint(R.string.review_intro), ui.matchWrap(7));
+        String[] labels = new String[platforms.length];
+        for (int i = 0; i < platforms.length; i++) {
+            labels[i] = activity.getString(platforms[i].labelRes);
+        }
+        platform = makeSpinner(labels, R.string.review_platform);
+        card.addView(ui.text(R.string.review_platform, 13, R.color.text_secondary), ui.matchWrap(12));
+        card.addView(platform, ui.matchWrap(4));
+        Button open = ui.secondaryButton(R.string.review_open_platform);
+        open.setMinHeight(ui.dp(48));
+        open.setOnClickListener(v -> {
+            invalidateConfirmation();
+            MainActivity.launchPlatform(activity, selectedPlatform());
+        });
+        card.addView(open, ui.matchWrap(8));
+        card.addView(ui.hint(R.string.review_rule_pending), ui.matchWrap(7));
+
+        card.addView(ui.text(R.string.review_note_label, 13, R.color.text_secondary), ui.matchWrap(14));
+        notes = ui.editText(R.string.review_note_hint, false);
+        notes.setMinLines(3);
+        notes.setSaveEnabled(false);
+        card.addView(notes, ui.matchWrap(4));
+        card.addView(ui.text(R.string.review_topic_label, 13, R.color.text_secondary), ui.matchWrap(12));
+        topic = ui.editText(R.string.review_topic_hint, true);
+        topic.setSaveEnabled(false);
+        card.addView(topic, ui.matchWrap(4));
+        relevance = ui.hint(R.string.review_match_idle);
+        Button match = ui.secondaryButton(R.string.review_match);
+        match.setMinHeight(ui.dp(48));
+        match.setOnClickListener(v -> {
+            ContentTargeting.Decision result = ContentTargeting.decide(notes.getText().toString(),
+                    new ContentTargeting.Config(true, topic.getText().toString(), ""));
+            relevance.setText(activity.getString(R.string.review_match_result, result.reason));
+        });
+        card.addView(match, ui.matchWrap(8));
+        card.addView(relevance, ui.matchWrap(6));
+
+        confirmed = new CheckBox(activity);
+        confirmed.setText(R.string.review_confirm);
+        confirmed.setTextColor(ui.color(R.color.text_primary));
+        confirmed.setMinHeight(ui.dp(48));
+        confirmed.setSaveEnabled(false);
+        card.addView(confirmed, ui.matchWrap(12));
+
+        String[] states = new String[]{activity.getString(R.string.review_unknown),
+                activity.getString(R.string.review_present), activity.getString(R.string.review_absent)};
+        like = makeSpinner(states, R.string.review_like);
+        favorite = makeSpinner(states, R.string.review_favorite);
+        card.addView(ui.text(R.string.review_like, 13, R.color.text_secondary), ui.matchWrap(12));
+        card.addView(like, ui.matchWrap(2));
+        card.addView(ui.text(R.string.review_favorite, 13, R.color.text_secondary), ui.matchWrap(8));
+        card.addView(favorite, ui.matchWrap(2));
+        observations = ui.hint(R.string.review_no_verification);
+        card.addView(observations, ui.matchWrap(7));
+
+        card.addView(ui.text(R.string.review_draft_label, 13, R.color.text_secondary), ui.matchWrap(16));
+        draft = ui.editText(R.string.review_draft_hint, false);
+        draft.setMinLines(2);
+        draft.setSaveEnabled(false);
+        card.addView(draft, ui.matchWrap(4));
+        generate = ui.secondaryButton(R.string.review_generate);
+        generate.setMinHeight(ui.dp(48));
+        generate.setOnClickListener(v -> chooseDraft());
+        card.addView(generate, ui.matchWrap(8));
+        copy = ui.primaryButton(R.string.review_copy);
+        copy.setMinHeight(ui.dp(48));
+        copy.setOnClickListener(v -> reviewCopy());
+        card.addView(copy, ui.matchWrap(8));
+        Button clear = ui.secondaryButton(R.string.review_clear);
+        clear.setMinHeight(ui.dp(48));
+        clear.setOnClickListener(v -> clear());
+        card.addView(clear, ui.matchWrap(8));
+
+        platform.setOnItemSelectedListener(listener(this::invalidateConfirmation));
+        like.setOnItemSelectedListener(listener(this::refresh));
+        favorite.setOnItemSelectedListener(listener(this::refresh));
+        notes.addTextChangedListener(UiKit.afterChange(value -> invalidateConfirmation()));
+        topic.addTextChangedListener(UiKit.afterChange(value -> {
+            relevance.setText(R.string.review_match_idle);
+            draft.setText("");
+            refresh();
+        }));
+        draft.addTextChangedListener(UiKit.afterChange(value -> refresh()));
+        confirmed.setOnCheckedChangeListener((button, checked) -> {
+            if (!checked && !resetting) {
+                invalidateConfirmation();
+            }
+            refresh();
+        });
+        refresh();
+    }
+
+    private Spinner makeSpinner(String[] labels, int description) {
+        Spinner spinner = new Spinner(activity);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(activity,
+                android.R.layout.simple_spinner_item, labels);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        spinner.setContentDescription(activity.getString(description));
+        spinner.setMinimumHeight(ui.dp(48));
+        spinner.setSaveEnabled(false);
+        return spinner;
+    }
+
+    private static AdapterView.OnItemSelectedListener listener(Runnable action) {
+        return new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                action.run();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+                action.run();
+            }
+        };
+    }
+
+    private String selectedPlatform() {
+        int index = platform.getSelectedItemPosition();
+        return index >= 0 && index < platforms.length ? platforms[index].packageName : "";
+    }
+
+    private void invalidateConfirmation() {
+        if (resetting) {
+            return;
+        }
+        resetting = true;
+        confirmed.setChecked(false);
+        like.setSelection(0);
+        favorite.setSelection(0);
+        draft.setText("");
+        relevance.setText(R.string.review_match_idle);
+        resetting = false;
+        refresh();
+    }
+
+    void clear() {
+        notes.setText("");
+        topic.setText("");
+        invalidateConfirmation();
+    }
+
+    private void refresh() {
+        if (resetting) {
+            return;
+        }
+        boolean ready = ManualReviewPolicy.canReview(selectedPlatform(),
+                notes.getText().toString(), confirmed.isChecked());
+        like.setEnabled(ready);
+        favorite.setEnabled(ready);
+        ManualReviewPolicy.Observation l = ManualReviewPolicy.reportedStatus(ready,
+                like.getSelectedItemPosition());
+        ManualReviewPolicy.Observation f = ManualReviewPolicy.reportedStatus(ready,
+                favorite.getSelectedItemPosition());
+        observations.setText(activity.getString(R.string.review_observations,
+                label(l), label(f)));
+        ui.setEnabledLook(generate, ready);
+        ui.setEnabledLook(copy, ManualReviewPolicy.canCopyDraft(selectedPlatform(),
+                notes.getText().toString(), confirmed.isChecked(), draft.getText().toString()));
+    }
+
+    private String label(ManualReviewPolicy.Observation observation) {
+        switch (observation) {
+            case PRESENT:
+                return activity.getString(R.string.review_present);
+            case ABSENT:
+                return activity.getString(R.string.review_absent);
+            default:
+                return activity.getString(R.string.review_unknown);
+        }
+    }
+
+    private void chooseDraft() {
+        if (!ManualReviewPolicy.canReview(selectedPlatform(),
+                notes.getText().toString(), confirmed.isChecked())) {
+            host.toast(R.string.review_confirm_first, true);
+            return;
+        }
+        CommentAssistant.Result result = CommentAssistant.generate(notes.getText().toString(),
+                new CommentAssistant.Strategy(topic.getText().toString(), CommentAssistant.Direction.QUESTION));
+        List<CommentAssistant.Candidate> candidates = result.candidates;
+        if (candidates.isEmpty()) {
+            new AlertDialog.Builder(activity).setMessage(result.status)
+                    .setPositiveButton(android.R.string.ok, null).show();
+            return;
+        }
+        String[] values = new String[candidates.size()];
+        for (int i = 0; i < candidates.size(); i++) {
+            values[i] = candidates.get(i).text;
+        }
+        new AlertDialog.Builder(activity).setTitle(R.string.review_choose)
+                .setItems(values, (dialog, which) -> draft.setText(values[which]))
+                .setNegativeButton(R.string.action_cancel, null).show();
+    }
+
+    private void reviewCopy() {
+        String text = draft.getText().toString();
+        if (!ManualReviewPolicy.canCopyDraft(selectedPlatform(),
+                notes.getText().toString(), confirmed.isChecked(), text)) {
+            host.toast(R.string.review_copy_rejected, true);
+            return;
+        }
+        new AlertDialog.Builder(activity).setTitle(R.string.review_copy_title)
+                .setMessage(activity.getString(R.string.review_copy_message, text))
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.review_copy, (dialog, which) -> {
+                    if (!text.equals(draft.getText().toString())
+                            || !ManualReviewPolicy.canCopyDraft(selectedPlatform(),
+                            notes.getText().toString(), confirmed.isChecked(), text)) {
+                        host.toast(R.string.review_copy_rejected, true);
+                        return;
+                    }
+                    ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(
+                            Context.CLIPBOARD_SERVICE);
+                    if (clipboard != null) {
+                        clipboard.setPrimaryClip(ClipData.newPlainText(
+                                activity.getString(R.string.review_draft_label), text));
+                        host.toast(R.string.review_copied, true);
+                    } else {
+                        host.toast(R.string.toast_clipboard_unavailable, true);
+                    }
+                }).show();
+    }
+}

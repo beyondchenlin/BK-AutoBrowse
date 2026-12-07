@@ -53,7 +53,6 @@ public class MainActivity extends Activity implements PageHost {
     /** Literal instead of Manifest.permission.POST_NOTIFICATIONS (API 33) to avoid InlinedApi. */
     private static final String POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS";
     private static final int NOTIFICATION_PERMISSION_REQUEST = 41;
-    private static final long AUTO_START_DELAY_MS = 1200L;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private SharedPreferences preferences;
@@ -66,11 +65,10 @@ public class MainActivity extends Activity implements PageHost {
     private StatusCards statusCards;
     private TaskPage taskPage;
     private InteractionPage interactionPage;
+    private LocalResearchPage localResearchPage;
     private RuntimePage runtimePage;
     private StatsPage statsPage;
     private Boolean lastKnownServiceEnabled;
-    private boolean autoStartAttempted;
-    private boolean autoStartScheduled;
     private boolean startPendingNotificationPermission;
     private Object backCallback;
 
@@ -115,7 +113,6 @@ public class MainActivity extends Activity implements PageHost {
         normalizeSessionState();
         applyPageVisibility();
         refreshAll();
-        scheduleAutoStartIfArmed();
     }
 
     @Override
@@ -123,7 +120,6 @@ public class MainActivity extends Activity implements PageHost {
         super.onResume();
         normalizeSessionState();
         refreshAll();
-        scheduleAutoStartIfArmed();
     }
 
     @Override
@@ -210,6 +206,7 @@ public class MainActivity extends Activity implements PageHost {
         statusCards = new StatusCards(this, this);
         taskPage = new TaskPage(this, this);
         interactionPage = new InteractionPage(this, this);
+        localResearchPage = new LocalResearchPage(this, this);
         runtimePage = new RuntimePage(this, this);
         statsPage = new StatsPage(this, this);
 
@@ -218,6 +215,7 @@ public class MainActivity extends Activity implements PageHost {
         root.addView(taskPage.settingsCard, ui.matchWrap(12));
         root.addView(taskPage.targetingCard, ui.matchWrap(12));
         root.addView(interactionPage.commentCard, ui.matchWrap(12));
+        root.addView(localResearchPage.card, ui.matchWrap(12));
         root.addView(interactionPage.gateway.card, ui.matchWrap(12));
         root.addView(statusCards.sessionCard, ui.matchWrap(12));
         root.addView(statsPage.card, ui.matchWrap(12));
@@ -253,6 +251,9 @@ public class MainActivity extends Activity implements PageHost {
 
     @Override
     public void navigateTo(Page page) {
+        if (currentPage == Page.INTERACTION && page != Page.INTERACTION) {
+            localResearchPage.clear();
+        }
         currentPage = page == null ? Page.HOME : page;
         applyPageVisibility();
         refreshAll();
@@ -264,14 +265,15 @@ public class MainActivity extends Activity implements PageHost {
         UiKit.setVisible(backButton, !home);
         UiKit.setVisible(boundaryCard, home);
         UiKit.setVisible(navigationCard, home);
-        UiKit.setVisible(statusCards.serviceCard, home || currentPage == Page.RUNTIME);
+        UiKit.setVisible(statusCards.serviceCard, false);
         UiKit.setVisible(statusCards.sessionCard, home || currentPage == Page.RUNTIME);
         UiKit.setVisible(runtimePage.settingsCard, currentPage == Page.RUNTIME);
         UiKit.setVisible(runtimePage.diagnosticsCard, currentPage == Page.RUNTIME);
         UiKit.setVisible(taskPage.settingsCard, currentPage == Page.TASK);
-        UiKit.setVisible(taskPage.targetingCard, currentPage == Page.TASK);
-        UiKit.setVisible(interactionPage.commentCard, currentPage == Page.INTERACTION);
-        UiKit.setVisible(interactionPage.gateway.card, currentPage == Page.INTERACTION);
+        UiKit.setVisible(taskPage.targetingCard, false);
+        UiKit.setVisible(interactionPage.commentCard, false);
+        UiKit.setVisible(interactionPage.gateway.card, false);
+        UiKit.setVisible(localResearchPage.card, currentPage == Page.INTERACTION);
         UiKit.setVisible(statsPage.card, home || currentPage == Page.STATS);
         statsPage.setDetailed(currentPage == Page.STATS);
         updateBackCallback();
@@ -474,6 +476,10 @@ public class MainActivity extends Activity implements PageHost {
      *                              a denial never leads to a second prompt for the same start.
      */
     private void startSession(boolean allowPermissionPrompt) {
+        if (!PreviewPlatformPolicy.isAutomaticTaskApproved(taskPage.orderedSelectedPackages())) {
+            toast(R.string.preview_automatic_pending, true);
+            return;
+        }
         if (!isAccessibilityServiceEnabled()) {
             Diagnostics.error(this, "无法启动会话：无障碍服务未开启。");
             toast(R.string.toast_enable_service_first, true);
@@ -511,7 +517,6 @@ public class MainActivity extends Activity implements PageHost {
                     NOTIFICATION_PERMISSION_REQUEST);
             return;
         }
-        autoStartAttempted = true;
         interactionPage.cancelPendingGatewayRequest();
         int quota = taskPage.videosPerApp();
         long startedAt = System.currentTimeMillis();
@@ -540,7 +545,6 @@ public class MainActivity extends Activity implements PageHost {
 
     @Override
     public void stopSession() {
-        autoStartAttempted = true;
         interactionPage.cancelPendingGatewayRequest();
         SessionStore.stop(preferences, getString(R.string.summary_stopped_by_user), false,
                 System.currentTimeMillis());
@@ -578,7 +582,9 @@ public class MainActivity extends Activity implements PageHost {
             return;
         }
         boolean expired = SessionStore.isExpired(preferences, System.currentTimeMillis());
-        if (!expired && isAccessibilityServiceEnabled()) {
+        SessionRunner restored = SessionRunner.restore(preferences);
+        if (!expired && isAccessibilityServiceEnabled() && restored != null
+                && PreviewPlatformPolicy.isAutomaticTaskApproved(restored.queue())) {
             return;
         }
         Diagnostics.error(this, expired
@@ -588,28 +594,5 @@ public class MainActivity extends Activity implements PageHost {
                 : R.string.summary_service_off), false, System.currentTimeMillis());
         SessionCommands.dispatch(SessionCommands.Command.SESSION_STOPPED);
         interactionPage.clearTransientUi();
-    }
-
-    private void scheduleAutoStartIfArmed() {
-        if (autoStartAttempted || autoStartScheduled
-                || !preferences.getBoolean(SessionKeys.AUTO_START, false)
-                || SessionStore.isRunning(preferences)
-                || !isAccessibilityServiceEnabled()) {
-            return;
-        }
-        autoStartScheduled = true;
-        mainHandler.postDelayed(() -> {
-            autoStartScheduled = false;
-            if (isFinishing() || autoStartAttempted) {
-                return;
-            }
-            autoStartAttempted = true;
-            if (taskPage.orderedSelectedPackages().isEmpty()) {
-                Diagnostics.error(this, "自动执行失败：保存的多平台任务中没有可用应用。");
-                toast(R.string.toast_saved_platforms_unavailable, true);
-                return;
-            }
-            startSession(true);
-        }, AUTO_START_DELAY_MS);
     }
 }

@@ -40,8 +40,9 @@ final class RuntimePage {
         card.addView(ui.sectionTitle(R.string.runtime_card_title), ui.matchWrap(0));
         card.addView(ui.hint(R.string.runtime_card_intro), ui.matchWrap(7));
 
-        autoStartSwitch = ui.toggle(R.string.runtime_auto_start,
-                preferences.getBoolean(SessionKeys.AUTO_START, false));
+        preferences.edit().putBoolean(SessionKeys.AUTO_START, false).apply();
+        autoStartSwitch = ui.toggle(R.string.runtime_auto_start, false);
+        autoStartSwitch.setEnabled(false);
         autoStartSwitch.setOnCheckedChangeListener((button, isChecked) -> {
             preferences.edit().putBoolean(SessionKeys.AUTO_START, isChecked).apply();
             if (isChecked) {
@@ -49,7 +50,7 @@ final class RuntimePage {
             }
         });
         card.addView(autoStartSwitch, ui.matchWrap(12));
-        card.addView(ui.hint(R.string.runtime_auto_start_hint), ui.matchWrap(0));
+        card.addView(ui.hint(R.string.preview_automatic_pending), ui.matchWrap(0));
 
         keepScreenSwitch = ui.toggle(R.string.runtime_keep_screen,
                 preferences.getBoolean(SessionKeys.KEEP_SCREEN_ON, false));
@@ -124,7 +125,7 @@ final class RuntimePage {
     }
 
     void refresh() {
-        boolean autoStart = preferences.getBoolean(SessionKeys.AUTO_START, false);
+        boolean autoStart = false;
         if (autoStartSwitch.isChecked() != autoStart) {
             autoStartSwitch.setChecked(autoStart);
         }

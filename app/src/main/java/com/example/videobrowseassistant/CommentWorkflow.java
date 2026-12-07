@@ -34,7 +34,7 @@ final class CommentWorkflow {
         if (preferences == null
                 || !SessionStore.isRunning(preferences)
                 || !InteractionSession.isPaused(preferences)
-                || targetPackage == null || targetPackage.isEmpty()) {
+                || !PreviewPlatformPolicy.isAutomaticPageApproved(targetPackage)) {
             return;
         }
         captureIfRequested(targetPackage);

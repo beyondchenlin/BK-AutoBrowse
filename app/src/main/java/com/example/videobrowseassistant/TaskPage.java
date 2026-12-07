@@ -68,9 +68,6 @@ final class TaskPage {
         Button domestic = ui.compactButton(R.string.action_select_domestic);
         domestic.setOnClickListener(v -> selectGroup(false));
         groupActions.addView(domestic, ui.equalActionParams(5));
-        Button international = ui.compactButton(R.string.action_select_international);
-        international.setOnClickListener(v -> selectGroup(true));
-        groupActions.addView(international, ui.equalActionParams(5));
         Button clear = ui.compactButton(R.string.action_clear_selection);
         clear.setOnClickListener(v -> clearSelection());
         groupActions.addView(clear, ui.equalActionParams(0));
@@ -224,7 +221,8 @@ final class TaskPage {
     }
 
     private String dialogLabel(Platform platform, boolean installed) {
-        String name = activity.getString(platform.labelRes);
+        String name = activity.getString(platform.labelRes) + " · "
+                + activity.getString(R.string.review_rule_pending_short);
         if (!installed) {
             return activity.getString(R.string.platform_not_installed, name);
         }
@@ -249,8 +247,8 @@ final class TaskPage {
                 saved.add(legacyTarget);
             } else {
                 // First run keeps domestic platforms selected; international ones are opt-in.
-                for (Platform platform : Platform.values()) {
-                    if (!platform.international && isInstalled(activity, platform)) {
+                for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
+                    if (isInstalled(activity, platform)) {
                         saved.add(platform.packageName);
                     }
                 }
@@ -259,7 +257,8 @@ final class TaskPage {
         checkedPackages.clear();
         for (String packageName : saved) {
             Platform platform = Platform.fromPackage(packageName);
-            if (platform != null && isInstalled(activity, platform)) {
+            if (platform != null && PreviewPlatformPolicy.readiness(packageName)
+                    != PreviewPlatformPolicy.Readiness.UNSUPPORTED && isInstalled(activity, platform)) {
                 checkedPackages.add(packageName);
             }
         }
@@ -278,7 +277,7 @@ final class TaskPage {
         List<String> savedOrder = SessionTaskQueue.parse(
                 preferences.getString(SessionKeys.SELECTED_PACKAGES, ""));
         List<String> checked = new ArrayList<>();
-        for (Platform platform : Platform.values()) {
+        for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
             if (checkedPackages.contains(platform.packageName) && isInstalled(activity, platform)) {
                 checked.add(platform.packageName);
             }
@@ -295,8 +294,8 @@ final class TaskPage {
 
     private void selectGroup(boolean international) {
         Set<String> next = new LinkedHashSet<>(checkedPackages);
-        for (Platform platform : Platform.values()) {
-            if (platform.international == international && isInstalled(activity, platform)) {
+        for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
+            if (!international && isInstalled(activity, platform)) {
                 next.add(platform.packageName);
             }
         }
@@ -311,7 +310,7 @@ final class TaskPage {
     }
 
     private void showSelectionDialog() {
-        Platform[] platforms = Platform.values();
+        Platform[] platforms = PreviewPlatformPolicy.researchPlatforms();
         String[] labels = new String[platforms.length];
         boolean[] checked = new boolean[platforms.length];
         boolean[] installed = new boolean[platforms.length];
@@ -374,28 +373,19 @@ final class TaskPage {
             targetSummary.setText(R.string.task_summary_empty);
             return;
         }
-        int domestic = 0;
-        int international = 0;
         StringBuilder order = new StringBuilder();
         for (String packageName : selected) {
-            Platform platform = Platform.fromPackage(packageName);
-            if (platform != null && platform.international) {
-                international++;
-            } else {
-                domestic++;
-            }
             if (order.length() > 0) {
                 order.append(" → ");
             }
             order.append(platformName(activity, packageName));
         }
         targetSelectionButton.setText(ui.string(R.string.task_selected_count, selected.size()));
-        int videos = videosPerApp();
-        String summary = ui.string(R.string.task_queue_summary, selected.size(),
-                selected.size() * videos, domestic, international, order.toString());
-        if (ContentTargeting.savedConfig(preferences).isReady()) {
-            summary = ui.string(R.string.task_queue_summary_targeting, summary,
-                    ContentTargeting.maxScansForQuota(videos));
+        int planned = selected.size() * videosPerApp();
+        String summary = ui.string(R.string.review_plan_summary, selected.size(),
+                planned, order.toString());
+        if (planned > 100) {
+            summary += "\n" + ui.string(R.string.review_plan_limit);
         }
         targetSummary.setText(summary);
     }
@@ -429,6 +419,12 @@ final class TaskPage {
     private void refreshPrimaryAction() {
         ContentTargeting.Config targeting = ContentTargeting.savedConfig(preferences);
         int selectedCount = orderedSelectedPackages().size();
+        if (!SessionStore.isRunning(preferences)
+                && !PreviewPlatformPolicy.isAutomaticTaskApproved(orderedSelectedPackages())) {
+            ui.setEnabledLook(primaryActionButton, false);
+            primaryActionButton.setText(R.string.preview_automatic_pending);
+            return;
+        }
         PrimaryAction action = PrimaryAction.resolve(SessionStore.isRunning(preferences),
                 host.isAccessibilityServiceEnabled(), selectedCount,
                 targeting.enabled, targeting.isReady());
