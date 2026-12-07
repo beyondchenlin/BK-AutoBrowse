@@ -11,6 +11,8 @@ import android.content.IntentFilter
 import android.graphics.Path
 import android.graphics.PointF
 import android.os.Handler
+import android.os.SystemClock
+import android.widget.Toast
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
@@ -29,6 +31,8 @@ import com.ltx.PAUSE_MODE_RANDOM
 import com.ltx.SlideConfig
 import com.ltx.SlideEvent
 import com.ltx.SlideEventHub
+import com.ltx.PlatformBrowsePolicy
+import com.ltx.PlatformBrowseSettings
 import com.ltx.clearCustomTrajectory
 import com.ltx.getCustomTrajectory
 import java.lang.ref.WeakReference
@@ -57,18 +61,35 @@ class AutoSlideService : AccessibilityService() {
     private var currentDirection = DIRECTION_LEFT
     private var isRunning = false
     private var isGestureActive = false
+    private var scopedStartedAtMs = 0L
+    private var scopedSlideAttempts = 0
 
     /* 自动滑动主循环 */
     private val slideRunnable = Runnable { runSlide() }
 
     /* 执行一次自动滑动 */
     private fun runSlide() {
-        if (!isRunning) {
-            return
+        if (!isRunning) return
+        if (PlatformBrowseSettings.enabled(this)) {
+            val elapsed = SystemClock.elapsedRealtime() - scopedStartedAtMs
+            val root = rootInActiveWindow
+            val pkg = root?.packageName?.toString()
+            val permitted = PlatformBrowsePolicy.isAllowedPackage(
+                true, PlatformBrowseSettings.selected(this), pkg
+            )
+            // Fail closed. WeChat needs feed cues because chats share its package.
+            val feedRecognized = pkg != "com.tencent.mm" ||
+                PlatformBrowseSettings.isWechatVideoFeed(root)
+            if (!PlatformBrowsePolicy.withinBudget(elapsed, scopedSlideAttempts) ||
+                !permitted || !feedRecognized || currentDirection != DIRECTION_DOWN
+            ) {
+                forceStop()
+                Toast.makeText(this, "已停止：超出浏览范围、页面未识别或达到上限", Toast.LENGTH_LONG).show()
+                return
+            }
+            scopedSlideAttempts++
         }
-        // 计算手势持续时间
         val gestureDurationMillis = calculateGestureDurationMillis()
-        // 执行滑动
         performSlideByDirection(gestureDurationMillis)
     }
 
@@ -275,6 +296,8 @@ class AutoSlideService : AccessibilityService() {
 
     /* 启动自动滑动循环 */
     private fun startAutoSlide() {
+        scopedStartedAtMs = SystemClock.elapsedRealtime()
+        scopedSlideAttempts = 0
         isRunning = true
         isGestureActive = false
         runGeneration++
@@ -405,16 +428,23 @@ class AutoSlideService : AccessibilityService() {
      *
      * @return 停顿时间(毫秒)
      */
-    private fun calculatePauseDelayMillis(): Long = when (pauseMode) {
-        PAUSE_MODE_FIXED -> pauseTime.coerceAtLeast(0) * 1000L
-        PAUSE_MODE_RANDOM -> {
-            val minMs = minPauseTime.coerceAtLeast(0) * 1000L
-            val maxMs = maxPauseTime.coerceAtLeast(0) * 1000L
-            val (lo, hi) = minOf(minMs, maxMs) to maxOf(minMs, maxMs)
-            if (lo == hi) lo else (lo..hi).random(secureRandom)
+    private fun calculatePauseDelayMillis(): Long {
+        if (PlatformBrowseSettings.enabled(this)) {
+            val seconds = PlatformBrowsePolicy.intervalSeconds(
+                pauseMode, pauseTime, minPauseTime, maxPauseTime
+            )
+            return seconds.random(secureRandom) * 1000L
         }
-
-        else -> NO_PAUSE_GAP_MS
+        return when (pauseMode) {
+            PAUSE_MODE_FIXED -> pauseTime.coerceAtLeast(0) * 1000L
+            PAUSE_MODE_RANDOM -> {
+                val minMs = minPauseTime.coerceAtLeast(0) * 1000L
+                val maxMs = maxPauseTime.coerceAtLeast(0) * 1000L
+                val (lo, hi) = minOf(minMs, maxMs) to maxOf(minMs, maxMs)
+                if (lo == hi) lo else (lo..hi).random(secureRandom)
+            }
+            else -> NO_PAUSE_GAP_MS
+        }
     }
 
     /**

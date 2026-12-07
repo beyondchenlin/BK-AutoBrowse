@@ -13,15 +13,15 @@ android {
     compileSdk = 37
     defaultConfig {
         // 应用ID: 包名
-        applicationId = "com.ltx"
+        applicationId = "com.bk.autobrowse"
         // 最低支持SDK版本
         minSdk = 26
         // 目标设备的SDK版本
         targetSdk = 37
         // 版本号
-        versionCode = 20
-        // 版本名称
-        versionName = "2.6.1"
+        versionCode = 21
+        // 二开版本
+        versionName = "0.1.0"
         // 单元测试
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -33,14 +33,14 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
             )
             // 使用Debug证书签名以便直接安装测试
-            signingConfig = signingConfigs.getByName("debug")
+            // Release signing requires a project-owned signing key.
         }
     }
     // 自定义APK输出名称
     applicationVariants.all {
         outputs.all {
             (this as BaseVariantOutputImpl).outputFileName =
-                "AutoSlide-v${defaultConfig.versionName}.apk"
+                "BK-AutoBrowse-v${defaultConfig.versionName}.apk"
         }
     }
     compileOptions {

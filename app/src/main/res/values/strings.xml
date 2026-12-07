@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">自动滑动器</string>
-    <string name="accessibility_service_description">自动滑动器需要无障碍服务权限来执行屏幕滑动操作</string>
+    <string name="app_name">BK 智能浏览助手</string>
+    <string name="accessibility_service_description">用于滑动及可选浏览范围校验；开启限定后仅在本机识别前台页面控件，不保存页面文字</string>
     <string name="start">开始</string>
     <string name="pause_time">停顿时间（秒）：</string>
     <string name="custom_pause_time">自定义停顿时间（秒）</string>
@@ -76,4 +76,12 @@
     <string name="install_permission_required">需要开启安装未知应用权限</string>
     <string name="tile_label">自动滑动</string>
     <string name="tile_permission_toast">请先授予无障碍和悬浮窗权限</string>
+    <string name="browse_scope_off">浏览范围：自由模式</string>
+    <string name="browse_scope_on">浏览范围：已选 %1$d 个平台</string>
+    <string name="browse_scope_title">选择允许浏览的平台</string>
+    <string name="browse_scope_enable">启用限定</string>
+    <string name="browse_scope_disable">关闭限定</string>
+    <string name="browse_scope_select_one">请至少选择一个平台</string>
+    <string name="browse_scope_instructions">请手动进入视频页，再通过悬浮窗向下箭头启动上滑。页面无法识别时自动停止。</string>
+    <string name="browse_upstream_source">上游源码</string>
 </resources>

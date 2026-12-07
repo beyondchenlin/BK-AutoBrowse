@@ -158,6 +158,7 @@ class MainActivity : AppCompatActivity() {
         binding.accessibilityServicePermissionSwitch.setOnCheckedChangeListener(accessibilitySwitchListener)
         binding.overlayPermissionSwitch.setOnCheckedChangeListener(overlaySwitchListener)
         setupStartButton()
+        setupPlatformScopeButton()
         setupUpdateButton()
         // 注册Shizuku监听器
         binding.root.post {
@@ -187,7 +188,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        UpdateChecker.onHostResumed(this)
+        refreshPlatformScopeButton()
     }
 
     /* 活动销毁时移除Shizuku权限请求监听器 */
@@ -707,11 +708,61 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /* 绑定⌈检查更新⌋按钮点击事件 */
+    /* Do not install upstream releases into a derivative package. */
     private fun setupUpdateButton() {
         binding.checkUpdateButton.setOnClickListener {
-            UpdateChecker.checkUpdate(this, showToastOnLatest = true)
+            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(
+                "https://github.com/tianxing-ovo/AutoSlide"
+            )))
         }
+    }
+
+    private fun setupPlatformScopeButton() {
+        binding.platformSetupButton.setOnClickListener { showPlatformScopeDialog() }
+        refreshPlatformScopeButton()
+    }
+
+    private fun refreshPlatformScopeButton() {
+        val active = PlatformBrowseSettings.enabled(this)
+        val chosen = PlatformBrowseSettings.selected(this)
+        binding.platformSetupButton.text = if (!active) {
+            getString(R.string.browse_scope_off)
+        } else {
+            getString(R.string.browse_scope_on, PlatformBrowsePolicy.targets.count {
+                chosen.contains(it.packageName)
+            })
+        }
+    }
+
+    private fun showPlatformScopeDialog() {
+        val targets = PlatformBrowsePolicy.targets
+        val options = targets.map { it.label }.toTypedArray()
+        val chosen = PlatformBrowseSettings.selected(this).toMutableSet()
+        val checked = BooleanArray(targets.size) { chosen.contains(targets[it].packageName) }
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.browse_scope_title)
+            .setMultiChoiceItems(options, checked) { _, index, enabled ->
+                if (enabled) chosen.add(targets[index].packageName)
+                else chosen.remove(targets[index].packageName)
+            }
+            .setPositiveButton(R.string.browse_scope_enable) { _, _ ->
+                if (chosen.isEmpty()) {
+                    Toast.makeText(this, R.string.browse_scope_select_one, Toast.LENGTH_LONG).show()
+                } else {
+                    AutoSlideService.getInstance()?.stopSlide()
+                    PlatformBrowseSettings.set(this, true, chosen)
+                    refreshPlatformScopeButton()
+                    Toast.makeText(this, R.string.browse_scope_instructions, Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNeutralButton(R.string.browse_scope_disable) { _, _ ->
+                AutoSlideService.getInstance()?.stopSlide()
+                PlatformBrowseSettings.set(this, false, chosen)
+                refreshPlatformScopeButton()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     /**

@@ -385,13 +385,25 @@
         app:layout_constraintTop_toBottomOf="@id/settingsCard"
         tools:ignore="VisualLintButtonSize" />
 
-    <!--检查更新按钮-->
+    <!--Explicit app scope selection. Default is original unrestricted mode.-->
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/platformSetupButton"
+        style="@style/Widget.MaterialComponents.Button.TextButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="@dimen/margin_medium"
+        android:text="@string/browse_scope_off"
+        android:textColor="@color/text_secondary"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@id/startButton" />
+
+    <!--检查上游源码-->
     <com.google.android.material.button.MaterialButton
         android:id="@+id/checkUpdateButton"
         style="@style/Widget.MaterialComponents.Button.TextButton"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="@string/check_update"
+        android:text="@string/browse_upstream_source"
         android:textColor="@color/text_secondary"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"

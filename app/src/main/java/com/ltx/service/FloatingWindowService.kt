@@ -27,6 +27,7 @@ import com.ltx.DIRECTION_RIGHT
 import com.ltx.DIRECTION_UP
 import com.ltx.KEY_FLOATING_TRANSPARENCY
 import com.ltx.MainActivity
+import com.ltx.PlatformBrowseSettings
 import com.ltx.PREFS_NAME
 import com.ltx.R
 import com.ltx.SlideEvent
@@ -426,6 +427,10 @@ class FloatingWindowService : Service() {
         val button = rootView.findViewById<View>(viewId)
         // 方向按钮⌈点击⌋事件绑定
         button.setOnClickListener {
+            if (PlatformBrowseSettings.enabled(this) && direction != DIRECTION_DOWN) {
+                Toast.makeText(this, "限定浏览仅支持向上翻页，请点击下箭头", Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
             val service = AutoSlideService.getInstance() ?: return@setOnClickListener
             service.setDirection(direction)
             startSlide()
