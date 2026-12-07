@@ -15,3 +15,6 @@
 local.properties
 # Local CI downloads are not source
 .artifacts/
+
+# Emulator-only fixtures, screenshots, and test signing keys
+test-evidence/
