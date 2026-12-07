@@ -94,12 +94,12 @@ final class StatsPage {
         boolean running = SessionStore.isRunning(preferences);
         SessionStore.Progress current = SessionStore.progress(preferences);
         java.util.List<String> queue = running && !current.isEmpty()
-                ? current.queue : task.orderedSelectedPackages();
-        int quota = running && !current.isEmpty() ? current.quota : task.videosPerApp();
-        int total = queue.size() * quota;
+                ? current.queue : task.plannedPackages();
+        int total = running && !current.isEmpty() ? queue.size() * current.quota : task.plannedTotal();
         int count = running ? Math.min(total, TaskStatsStore.activeVideoRecords(preferences)) : 0;
         progressCount.setText(ui.string(R.string.clean_progress_value, count, total));
-        progressCaption.setText(running ? R.string.clean_recorded_progress : R.string.session_idle);
+        progressCaption.setText(running ? R.string.clean_recorded_progress
+                : total == 0 ? R.string.session_idle : R.string.plan_not_started);
         ring.setFraction(total == 0 ? 0f : count / (float) total);
         platformRows.removeAllViews();
         for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
@@ -111,6 +111,7 @@ final class StatsPage {
             LinearLayout header = ui.row();
             header.addView(ui.text(platform.labelRes, 15, R.color.text_primary), ui.weighted());
             int index = queue.indexOf(platform.packageName);
+            int quota = running && !current.isEmpty() ? current.quota : task.plannedQuota(platform.packageName);
             boolean known = !running || index >= current.activeIndex;
             int completed = running && index == current.activeIndex ? current.activeVideos : 0;
             String status = index < 0 ? ui.string(R.string.clean_not_selected)

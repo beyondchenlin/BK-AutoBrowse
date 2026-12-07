@@ -7,4 +7,18 @@
     <item name="research_copy" type="id"/>
     <item name="probe_capture_state" type="id" />
     <item name="probe_like_result" type="id" />
+    <item name="plan_summary" type="id" />
+    <item name="plan_terms" type="id" />
+    <item name="plan_save" type="id" />
+    <item name="plan_discard" type="id" />
+    <item name="plan_douyin" type="id" />
+    <item name="plan_kuaishou" type="id" />
+    <item name="plan_bilibili" type="id" />
+    <item name="plan_xiaohongshu" type="id" />
+    <item name="quota_douyin" type="id" />
+    <item name="quota_kuaishou" type="id" />
+    <item name="quota_bilibili" type="id" />
+    <item name="quota_xiaohongshu" type="id" />
+    <item name="plan_quota_picker" type="id" />
+    <item name="plan_move_first" type="id" />
 </resources>

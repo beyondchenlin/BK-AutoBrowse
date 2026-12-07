@@ -93,8 +93,7 @@ final class HomeCards {
         videos.setText(String.valueOf(data.completedVideoTasks));
         batches.setText(String.valueOf(data.completedBatches));
         platforms.setText(String.valueOf(data.completedPlatformTasks));
-        int count = task.orderedSelectedPackages().size();
-        plan.setText(ui.string(R.string.clean_plan_summary, count, count * task.videosPerApp()));
+        plan.setText(ui.string(R.string.clean_plan_summary, task.plannedPackages().size(), task.plannedTotal()));
         start.setText(SessionStore.isRunning(host.preferences())
                 ? R.string.clean_progress : R.string.clean_browse_start);
     }

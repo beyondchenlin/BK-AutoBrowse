@@ -1,0 +1,64 @@
+package com.example.videobrowseassistant;
+
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.os.Looper;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.NumberPicker;
+import android.widget.TextView;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowAlertDialog;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
+public class ResearchPlanRobolectricTest {
+    @Test
+    public void editorSavesIndependentPlanAndDoesNotStartSession() {
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
+        activity.navigateTo(MainActivity.Page.TASK);
+        ((CheckBox) activity.findViewById(R.id.plan_douyin)).setChecked(true);
+        ((CheckBox) activity.findViewById(R.id.plan_bilibili)).setChecked(true);
+        activity.findViewById(R.id.quota_douyin).performClick();
+        AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+        ((NumberPicker) dialog.findViewById(R.id.plan_quota_picker)).setValue(9);
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        ((EditText) activity.findViewById(R.id.plan_terms)).setText("camera");
+        assertEquals(0, ResearchPlan.load(activity.preferences()).total());
+        activity.findViewById(R.id.plan_save).performClick();
+        assertEquals(MainActivity.Page.HOME, activity.currentPage());
+        ResearchPlan saved = ResearchPlan.load(activity.preferences());
+        assertEquals(14, saved.total());
+        assertEquals(9, saved.quota(Platform.DOUYIN.packageName));
+        assertEquals(5, saved.quota(Platform.BILIBILI.packageName));
+        assertEquals("camera", activity.preferences().getString(ContentTargeting.KEY_INCLUDE_TERMS, ""));
+        activity.performPrimaryAction();
+        assertFalse(SessionStore.isRunning(activity.preferences()));
+    }
+
+    @Test
+    public void discardRestoresLastSavedPlanAndKeywords() {
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
+        activity.navigateTo(MainActivity.Page.TASK);
+        CheckBox check = activity.findViewById(R.id.plan_douyin);
+        check.setChecked(true);
+        ((EditText) activity.findViewById(R.id.plan_terms)).setText("camera");
+        assertTrue(check.isChecked());
+        activity.findViewById(R.id.plan_discard).performClick();
+        assertFalse(check.isChecked());
+        assertEquals("", ((EditText) activity.findViewById(R.id.plan_terms)).getText().toString());
+        assertEquals(0, ResearchPlan.load(activity.preferences()).total());
+        assertTrue(((TextView) activity.findViewById(R.id.plan_summary)).getText().length() > 0);
+    }
+}

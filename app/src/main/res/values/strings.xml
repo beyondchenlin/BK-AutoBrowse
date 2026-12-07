@@ -35,9 +35,7 @@
     <string name="action_stop_session">Stop session</string>
     <string name="action_clear_selection">Clear</string>
     <string name="task_summary_loading">Building the task queue…</string>
-    <string name="videos_per_app">Items: %1$d</string>
-    <string name="task_quota_range">2–100 items / platform</string>
-    <string name="action_open_first_platform">Open platform manually</string>
+    <string name="action_open_first_platform">Open a saved platform</string>
     <string name="primary_stop">Stop the current task</string>
     <string name="primary_enable_service">Enable the accessibility service</string>
     <string name="primary_select_platforms">Choose platforms first</string>
@@ -243,9 +241,6 @@
     <string name="toast_restricted_settings">If you see Allow restricted settings, turn it on and try again</string>
     <string name="toast_resumed">Resumed</string>
     <string name="toast_select_platform_first">Select at least one installed app</string>
-    <string name="toast_selected_domestic">All installed domestic apps selected</string>
-    <string name="toast_selected_international">All installed international apps selected</string>
-    <string name="toast_selection_cleared">Selection cleared</string>
     <string name="toast_service_config_failed">Service check failed; see diagnostics</string>
     <string name="toast_session_started">Tasks started; apps switch in order</string>
     <string name="toast_session_stopped">Tasks stopped</string>
@@ -373,7 +368,6 @@
     <string name="clean_plan_summary">Platforms: %1$d · Planned: %2$d</string>
     <string name="clean_platforms">Platforms</string>
     <string name="clean_select_all">Select all</string>
-    <string name="clean_quota">Items per platform</string>
     <string name="clean_keywords">Keywords (optional)</string>
     <string name="clean_interaction_strategy">Interaction</string>
     <string name="clean_readonly">Read-only review</string>
@@ -398,4 +392,15 @@
     <string name="settings_language">Language</string>
     <string name="language_simplified_chinese">简体中文</string>
     <string name="language_english">English</string>
+    <string name="plan_quota_button">Items</string>
+    <string name="plan_quota_description">%1$s · Planned items</string>
+    <string name="plan_quota_value">%1$d</string>
+    <string name="plan_move_first">Move to first</string>
+    <string name="plan_order">Order: %1$s</string>
+    <string name="plan_discard">Discard changes</string>
+    <string name="plan_unsaved">Unsaved</string>
+    <string name="plan_saved">Plan saved</string>
+    <string name="plan_save_failed">Could not save plan</string>
+    <string name="plan_not_started">Saved plan · Not started</string>
+    <string name="plan_quota_accessible">%1$s · Planned items: %2$d</string>
 </resources>

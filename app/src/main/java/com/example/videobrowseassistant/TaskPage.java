@@ -8,14 +8,12 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.SeekBar;
 import android.widget.Switch;
+import android.widget.NumberPicker;
 import android.widget.TextView;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 
 /** "任务配置" page: platform queue, per-platform quota, content targeting and the start button. */
 final class TaskPage {
@@ -26,15 +24,23 @@ final class TaskPage {
     private final PageHost host;
     private final UiKit ui;
     private final SharedPreferences preferences;
-    private final Set<String> checkedPackages = new LinkedHashSet<>();
+    private ResearchPlan savedPlan;
+    private ResearchPlan draftPlan;
 
     final LinearLayout settingsCard;
     final LinearLayout targetingCard;
+    private static final int[] CHECK_IDS = {R.id.plan_douyin, R.id.plan_kuaishou,
+            R.id.plan_bilibili, R.id.plan_xiaohongshu};
+    private static final int[] QUOTA_IDS = {R.id.quota_douyin, R.id.quota_kuaishou,
+            R.id.quota_bilibili, R.id.quota_xiaohongshu};
     private final List<CheckBox> platformChecks = new ArrayList<>();
+    private final List<Button> quotaButtons = new ArrayList<>();
+    private TextView planOrder;
+    private Button saveButton;
+    private Button discardButton;
+    private Button orderButton;
     private boolean refreshingChecks;
     private TextView targetSummary;
-    private SeekBar quotaSeekBar;
-    private TextView quotaValue;
     private Button primaryActionButton;
     private Switch targetingSwitch;
     private EditText includeTermsInput;
@@ -47,7 +53,8 @@ final class TaskPage {
         this.host = host;
         this.ui = host.ui();
         this.preferences = host.preferences();
-        restoreSelection();
+        savedPlan = ResearchPlan.load(preferences);
+        draftPlan = savedPlan;
         settingsCard = buildSettingsCard();
         targetingCard = buildTargetingCard();
     }
@@ -61,7 +68,7 @@ final class TaskPage {
         heading.addView(ui.sectionTitle(R.string.clean_platforms), ui.weighted());
         Button all = ui.compactButton(R.string.clean_select_all);
         all.setMinWidth(ui.dp(56));
-        all.setOnClickListener(v -> selectGroup(false));
+        all.setOnClickListener(v -> selectAll());
         heading.addView(all, ui.wrap());
         Button clear = ui.compactButton(R.string.action_clear_selection);
         clear.setMinWidth(ui.dp(48));
@@ -73,6 +80,7 @@ final class TaskPage {
             row.setMinimumHeight(ui.dp(56));
             row.addView(ui.platformIcon(platform, 34), new LinearLayout.LayoutParams(ui.dp(34), ui.dp(34)));
             CheckBox check = new CheckBox(activity);
+            check.setId(CHECK_IDS[platformChecks.size()]);
             check.setTextColor(ui.color(R.color.text_primary));
             check.setTextSize(16);
             check.setMinHeight(ui.dp(52));
@@ -81,69 +89,43 @@ final class TaskPage {
             boolean installed = isInstalled(activity, platform);
             check.setText(installed ? activity.getString(platform.labelRes)
                     : ui.string(R.string.platform_not_installed, activity.getString(platform.labelRes)));
-            check.setChecked(installed && checkedPackages.contains(platform.packageName));
-            check.setEnabled(installed);
+            check.setChecked(draftPlan.order().contains(platform.packageName));
             check.setOnCheckedChangeListener((button, selected) -> {
-                if (refreshingChecks) {
-                    return;
-                }
-                Set<String> next = new LinkedHashSet<>(checkedPackages);
-                if (selected && isInstalled(activity, platform)) {
-                    next.add(platform.packageName);
-                } else {
-                    next.remove(platform.packageName);
-                }
-                applySelection(next);
-            });
-            platformChecks.add(check);
-            row.addView(check, ui.weighted());
-            card.addView(row, ui.matchWrap(4));
-        }
-        targetSummary = ui.text(R.string.task_summary_loading, 12, R.color.text_secondary);
-        card.addView(targetSummary, ui.matchWrap(8));
-        page.addView(card, ui.matchWrap(0));
-
-        LinearLayout quota = ui.card();
-        LinearLayout quotaHeader = ui.row();
-        quotaHeader.addView(ui.sectionTitle(R.string.clean_quota), ui.weighted());
-        quotaValue = ui.text("", 16, R.color.text_primary);
-        quotaHeader.addView(quotaValue, ui.wrap());
-        quota.addView(quotaHeader, ui.matchWrap(0));
-
-        quotaSeekBar = new SeekBar(activity);
-        quotaSeekBar.setMax(MAX_VIDEOS - MIN_VIDEOS);
-        quotaSeekBar.setContentDescription(activity.getString(R.string.clean_quota));
-        int savedQuota = SessionTaskQueue.clampQuota(
-                preferences.getInt(SessionKeys.TASK_VIDEO_COUNT, SessionKeys.DEFAULT_VIDEOS_PER_APP),
-                MIN_VIDEOS, MAX_VIDEOS);
-        quotaSeekBar.setProgress(savedQuota - MIN_VIDEOS);
-        quotaValue.setText(ui.string(R.string.videos_per_app, savedQuota));
-        quotaSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                int videos = MIN_VIDEOS + progress;
-                quotaValue.setText(ui.string(R.string.videos_per_app, videos));
-                if (fromUser) {
-                    preferences.edit().putInt(SessionKeys.TASK_VIDEO_COUNT, videos).apply();
+                if (!refreshingChecks) {
+                    draftPlan = draftPlan.withSelected(platform.packageName, selected);
                     refresh();
                 }
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar seekBar) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar seekBar) {
-            }
-        });
-        quota.addView(quotaSeekBar, ui.matchWrap(10));
-        quota.addView(ui.text(R.string.task_quota_range, 12, R.color.text_secondary), ui.matchWrap(0));
-        page.addView(quota, ui.matchWrap(12));
+            });
+            platformChecks.add(check);
+            row.addView(check, ui.weighted(8));
+            Button quota = ui.secondaryButton(R.string.plan_quota_button);
+            quota.setId(QUOTA_IDS[quotaButtons.size()]);
+            quota.setMinHeight(ui.dp(48));
+            quota.setMinWidth(ui.dp(68));
+            quota.setContentDescription(ui.string(R.string.plan_quota_description,
+                    activity.getString(platform.labelRes)));
+            quota.setOnClickListener(v -> chooseQuota(platform));
+            quotaButtons.add(quota);
+            row.addView(quota, ui.wrap());
+            card.addView(row, ui.matchWrap(4));
+        }
+        planOrder = ui.text("", 13, R.color.text_secondary);
+        card.addView(planOrder, ui.matchWrap(10));
+        orderButton = ui.secondaryButton(R.string.plan_move_first);
+        orderButton.setId(R.id.plan_move_first);
+        orderButton.setOnClickListener(v -> chooseFirst());
+        card.addView(orderButton, ui.matchWrap(8));
+        targetSummary = ui.text(R.string.task_summary_loading, 13, R.color.text_secondary);
+        targetSummary.setId(R.id.plan_summary);
+        card.addView(targetSummary, ui.matchWrap(10));
+        page.addView(card, ui.matchWrap(0));
 
         LinearLayout terms = ui.card();
         terms.addView(ui.sectionTitle(R.string.clean_keywords), ui.matchWrap(0));
-        includeTermsInput = termsInput(R.string.targeting_include_hint, ContentTargeting.KEY_INCLUDE_TERMS);
+        includeTermsInput = ui.editText(R.string.targeting_include_hint, true);
+        includeTermsInput.setId(R.id.plan_terms);
+        includeTermsInput.setText(preferences.getString(ContentTargeting.KEY_INCLUDE_TERMS, ""));
+        includeTermsInput.addTextChangedListener(UiKit.afterChange(value -> refreshSummary()));
         terms.addView(includeTermsInput, ui.matchWrap(10));
         page.addView(terms, ui.matchWrap(12));
 
@@ -165,13 +147,15 @@ final class TaskPage {
         openFirst.setMinHeight(ui.dp(48));
         openFirst.setOnClickListener(v -> openFirstSelected());
         page.addView(openFirst, ui.matchWrap(8));
-        Button save = ui.primaryButton(R.string.clean_save);
-        save.setMinHeight(ui.dp(52));
-        save.setOnClickListener(v -> {
-            persistSelection();
-            host.navigateTo(MainActivity.Page.HOME);
-        });
-        page.addView(save, ui.matchWrap(12));
+        saveButton = ui.primaryButton(R.string.clean_save);
+        saveButton.setId(R.id.plan_save);
+        saveButton.setMinHeight(ui.dp(52));
+        saveButton.setOnClickListener(v -> saveDraft());
+        page.addView(saveButton, ui.matchWrap(12));
+        discardButton = ui.secondaryButton(R.string.plan_discard);
+        discardButton.setId(R.id.plan_discard);
+        discardButton.setOnClickListener(v -> discardDraft());
+        page.addView(discardButton, ui.matchWrap(8));
         return page;
     }
 
@@ -254,90 +238,115 @@ final class TaskPage {
                 : context.getString(platform.labelRes);
     }
 
-    /** Restores the saved queue order, migrating the 0.2.x single-target key on first run. */
-    private void restoreSelection() {
-        List<String> saved = SessionTaskQueue.parse(
-                preferences.getString(SessionKeys.SELECTED_PACKAGES, ""));
-        if (saved.isEmpty()) {
-            String legacyTarget = preferences.getString(SessionKeys.TARGET_PACKAGE, "");
-            if (!legacyTarget.isEmpty()) {
-                saved.add(legacyTarget);
-            } else {
-                // First run keeps domestic platforms selected; international ones are opt-in.
-                for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
-                    if (isInstalled(activity, platform)) {
-                        saved.add(platform.packageName);
-                    }
-                }
-            }
-        }
-        checkedPackages.clear();
-        for (String packageName : saved) {
-            Platform platform = Platform.fromPackage(packageName);
-            if (platform != null && PreviewPlatformPolicy.readiness(packageName)
-                    != PreviewPlatformPolicy.Readiness.UNSUPPORTED && isInstalled(activity, platform)) {
-                checkedPackages.add(packageName);
-            }
-        }
-        persistSelection();
+    List<String> plannedPackages() {
+        return savedPlan.order();
     }
 
-    private void persistSelection() {
-        preferences.edit()
-                .putString(SessionKeys.SELECTED_PACKAGES,
-                        SessionTaskQueue.serialize(orderedSelectedPackages()))
-                .apply();
+    int plannedTotal() {
+        return savedPlan.total();
     }
 
-    /** Installed, checked packages in the user's saved order (new picks appended). */
+    int plannedQuota(String name) {
+        return savedPlan.quota(name);
+    }
+
+    /** The dormant legacy runtime cannot consume a non-uniform local plan. */
     List<String> orderedSelectedPackages() {
-        List<String> savedOrder = SessionTaskQueue.parse(
-                preferences.getString(SessionKeys.SELECTED_PACKAGES, ""));
-        List<String> checked = new ArrayList<>();
-        for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
-            if (checkedPackages.contains(platform.packageName) && isInstalled(activity, platform)) {
-                checked.add(platform.packageName);
+        if (!savedPlan.withinBudget() || savedPlan.uniformQuota() == 0) {
+            return new ArrayList<>();
+        }
+        List<String> installed = new ArrayList<>();
+        for (String name : savedPlan.order()) {
+            Platform platform = Platform.fromPackage(name);
+            if (platform == null || !isInstalled(activity, platform)) {
+                return new ArrayList<>();
             }
+            installed.add(name);
         }
-        return SessionTaskQueue.orderSelected(savedOrder, checked);
-    }
-
-    private void applySelection(Set<String> packages) {
-        checkedPackages.clear();
-        checkedPackages.addAll(packages);
-        persistSelection();
-        refresh();
-    }
-
-    private void selectGroup(boolean international) {
-        Set<String> next = new LinkedHashSet<>(checkedPackages);
-        for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
-            if (!international && isInstalled(activity, platform)) {
-                next.add(platform.packageName);
-            }
-        }
-        applySelection(next);
-        host.toast(international ? R.string.toast_selected_international
-                : R.string.toast_selected_domestic, false);
-    }
-
-    private void clearSelection() {
-        applySelection(new LinkedHashSet<>());
-        host.toast(R.string.toast_selection_cleared, false);
-    }
-
-    private void openFirstSelected() {
-        List<String> selected = orderedSelectedPackages();
-        if (selected.isEmpty()) {
-            Diagnostics.error(activity, "无法打开平台：没有勾选已安装的平台。");
-            host.toast(R.string.toast_select_platform_first, false);
-            return;
-        }
-        MainActivity.launchPlatform(activity, selected.get(0));
+        return installed;
     }
 
     int videosPerApp() {
-        return MIN_VIDEOS + quotaSeekBar.getProgress();
+        int uniform = savedPlan.uniformQuota();
+        return uniform > 0 ? uniform : SessionKeys.DEFAULT_VIDEOS_PER_APP;
+    }
+
+    private boolean dirty() {
+        return !savedPlan.encode().equals(draftPlan.encode()) || !ContentTargeting.sanitizeTerms(
+                includeTermsInput.getText().toString()).equals(
+                preferences.getString(ContentTargeting.KEY_INCLUDE_TERMS, ""));
+    }
+
+    private void selectAll() {
+        for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
+            draftPlan = draftPlan.withSelected(platform.packageName, true);
+        }
+        refresh();
+    }
+
+    private void clearSelection() {
+        for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
+            draftPlan = draftPlan.withSelected(platform.packageName, false);
+        }
+        refresh();
+    }
+
+    private void chooseQuota(Platform platform) {
+        NumberPicker picker = new NumberPicker(activity);
+        picker.setId(R.id.plan_quota_picker);
+        picker.setMinValue(MIN_VIDEOS);
+        picker.setMaxValue(MAX_VIDEOS);
+        picker.setWrapSelectorWheel(false);
+        picker.setValue(draftPlan.quota(platform.packageName));
+        new AlertDialog.Builder(activity)
+                .setTitle(ui.string(R.string.plan_quota_description, activity.getString(platform.labelRes)))
+                .setView(picker)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.clean_save, (dialog, which) -> {
+                    picker.clearFocus();
+                    draftPlan = draftPlan.withQuota(platform.packageName, picker.getValue());
+                    refresh();
+                }).show();
+    }
+
+    private void chooseFirst() {
+        List<String> order = new ArrayList<>(draftPlan.order());
+        if (order.size() < 2) {
+            return;
+        }
+        String[] labels = new String[order.size()];
+        for (int i = 0; i < order.size(); i++) {
+            labels[i] = platformName(activity, order.get(i));
+        }
+        new AlertDialog.Builder(activity).setTitle(R.string.plan_move_first)
+                .setItems(labels, (dialog, which) -> {
+                    draftPlan = draftPlan.moveFirst(order.get(which));
+                    refresh();
+                }).setNegativeButton(R.string.action_cancel, null).show();
+    }
+
+    private void saveDraft() {
+        if (!draftPlan.save(preferences, includeTermsInput.getText().toString())) {
+            host.toast(draftPlan.withinBudget() ? R.string.plan_save_failed : R.string.review_plan_limit, true);
+            return;
+        }
+        savedPlan = draftPlan;
+        host.toast(R.string.plan_saved, false);
+        host.navigateTo(MainActivity.Page.HOME);
+    }
+
+    private void discardDraft() {
+        draftPlan = savedPlan;
+        includeTermsInput.setText(preferences.getString(ContentTargeting.KEY_INCLUDE_TERMS, ""));
+        refresh();
+    }
+
+    private void openFirstSelected() {
+        if (savedPlan.order().isEmpty()) {
+            host.toast(R.string.toast_select_platform_first, false);
+            return;
+        }
+        MainActivity.launchPlatform(activity, savedPlan.order().get(0));
     }
 
     // ---- Refresh -----------------------------------------------------------------------------
@@ -349,25 +358,39 @@ final class TaskPage {
     }
 
     private void refreshSummary() {
-        List<String> selected = orderedSelectedPackages();
+        List<String> selected = draftPlan.order();
         refreshingChecks = true;
         Platform[] platforms = PreviewPlatformPolicy.researchPlatforms();
         for (int i = 0; i < platforms.length; i++) {
             Platform platform = platforms[i];
             CheckBox check = platformChecks.get(i);
             boolean installed = isInstalled(activity, platform);
-            check.setEnabled(installed);
-            check.setChecked(installed && checkedPackages.contains(platform.packageName));
+            check.setChecked(selected.contains(platform.packageName));
             check.setText(installed ? activity.getString(platform.labelRes)
                     : ui.string(R.string.platform_not_installed, activity.getString(platform.labelRes)));
+            Button quota = quotaButtons.get(i);
+            int planned = draftPlan.quota(platform.packageName);
+            quota.setText(ui.string(R.string.plan_quota_value, planned));
+            quota.setContentDescription(ui.string(R.string.plan_quota_accessible,
+                    activity.getString(platform.labelRes), planned));
         }
         refreshingChecks = false;
-        int planned = selected.size() * videosPerApp();
-        String summary = ui.string(R.string.clean_plan_summary, selected.size(), planned);
-        if (planned > 100) {
+        List<String> labels = new ArrayList<>();
+        for (String name : selected) {
+            labels.add(platformName(activity, name));
+        }
+        planOrder.setText(ui.string(R.string.plan_order, String.join(" → ", labels)));
+        UiKit.setVisible(planOrder, !labels.isEmpty());
+        ui.setEnabledLook(orderButton, selected.size() >= 2);
+        String summary = ui.string(R.string.clean_plan_summary, selected.size(), draftPlan.total());
+        if (!draftPlan.withinBudget()) {
             summary += "\n" + ui.string(R.string.review_plan_limit);
+        } else if (dirty()) {
+            summary += " · " + ui.string(R.string.plan_unsaved);
         }
         targetSummary.setText(summary);
+        ui.setEnabledLook(saveButton, draftPlan.withinBudget());
+        UiKit.setVisible(discardButton, dirty());
     }
 
     private void refreshTargeting() {

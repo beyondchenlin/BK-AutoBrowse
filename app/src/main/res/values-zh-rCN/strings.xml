@@ -35,9 +35,7 @@
     <string name="action_stop_session">停止会话</string>
     <string name="action_clear_selection">清空选择</string>
     <string name="task_summary_loading">正在生成任务队列…</string>
-    <string name="videos_per_app">%1$d 条</string>
-    <string name="task_quota_range">2–100 条 / 平台</string>
-    <string name="action_open_first_platform">手动打开平台</string>
+    <string name="action_open_first_platform">手动打开已保存的平台</string>
     <string name="primary_stop">停止当前任务</string>
     <string name="primary_enable_service">去开启无障碍服务</string>
     <string name="primary_select_platforms">请先选择平台</string>
@@ -243,9 +241,6 @@
     <string name="toast_restricted_settings">若有“允许受限设置”，请开启后返回重试</string>
     <string name="toast_resumed">已恢复浏览</string>
     <string name="toast_select_platform_first">请至少勾选一个已安装的平台</string>
-    <string name="toast_selected_domestic">已选择全部已安装国内平台</string>
-    <string name="toast_selected_international">已选择全部已安装国际平台</string>
-    <string name="toast_selection_cleared">已清空平台选择</string>
     <string name="toast_service_config_failed">服务配置检查失败，请查看运行诊断</string>
     <string name="toast_session_started">多平台任务已启动，将按顺序自动切换</string>
     <string name="toast_session_stopped">已停止多平台任务</string>
@@ -373,7 +368,6 @@
     <string name="clean_plan_summary">%1$d 个平台 · 计划 %2$d 条</string>
     <string name="clean_platforms">平台</string>
     <string name="clean_select_all">全选</string>
-    <string name="clean_quota">每个平台数量</string>
     <string name="clean_keywords">关键词（可选）</string>
     <string name="clean_interaction_strategy">互动方式</string>
     <string name="clean_readonly">只读检查</string>
@@ -398,4 +392,15 @@
     <string name="settings_language">语言</string>
     <string name="language_simplified_chinese">简体中文</string>
     <string name="language_english">English（英语）</string>
+    <string name="plan_quota_button">数量</string>
+    <string name="plan_quota_description">%1$s · 计划条数</string>
+    <string name="plan_quota_value">%1$d 条</string>
+    <string name="plan_move_first">调整首位</string>
+    <string name="plan_order">顺序：%1$s</string>
+    <string name="plan_discard">放弃修改</string>
+    <string name="plan_unsaved">未保存</string>
+    <string name="plan_saved">计划已保存</string>
+    <string name="plan_save_failed">保存失败，请重试</string>
+    <string name="plan_not_started">已保存计划 · 未开始</string>
+    <string name="plan_quota_accessible">%1$s · 计划%2$d条</string>
 </resources>
