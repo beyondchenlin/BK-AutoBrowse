@@ -1,6 +1,9 @@
 package com.example.videobrowseassistant;
 
 import android.app.Activity;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -10,6 +13,9 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -54,8 +60,88 @@ final class UiKit {
         LinearLayout card = column();
         card.setBackgroundResource(R.drawable.bg_card);
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
-        card.setElevation(dp(1));
+        card.setElevation(0f);
         return card;
+    }
+
+    FrameLayout platformIcon(Platform platform, int size) {
+        FrameLayout frame = new FrameLayout(activity);
+        frame.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
+        frame.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        try {
+            Drawable icon = activity.getPackageManager().getApplicationIcon(platform.packageName);
+            ImageView image = new ImageView(activity);
+            image.setImageDrawable(icon);
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            frame.addView(image, new FrameLayout.LayoutParams(-1, -1));
+        } catch (PackageManager.NameNotFoundException unavailable) {
+            String mark;
+            String fill;
+            switch (platform) {
+                case DOUYIN:
+                    mark = "♪";
+                    fill = "#171A22";
+                    break;
+                case KUAISHOU:
+                    mark = "快";
+                    fill = "#F45A24";
+                    break;
+                case BILIBILI:
+                    mark = "B";
+                    fill = "#EB6D9B";
+                    break;
+                default:
+                    mark = "小";
+                    fill = "#F23B4D";
+                    break;
+            }
+            TextView letter = text(mark, Math.max(14, size / 2), R.color.on_brand);
+            letter.setTextColor(Color.WHITE);
+            letter.setTypeface(Typeface.DEFAULT_BOLD);
+            letter.setGravity(Gravity.CENTER);
+            GradientDrawable background = new GradientDrawable();
+            background.setColor(Color.parseColor(fill));
+            background.setCornerRadius(dp(Math.max(8, size / 4)));
+            letter.setBackground(background);
+            frame.addView(letter, new FrameLayout.LayoutParams(-1, -1));
+        }
+        return frame;
+    }
+
+    ImageButton iconButton(int labelRes, int iconRes) {
+        ImageButton button = new ImageButton(activity);
+        button.setImageResource(iconRes);
+        button.setColorFilter(color(R.color.text_primary));
+        button.setContentDescription(activity.getString(labelRes));
+        button.setBackgroundColor(Color.TRANSPARENT);
+        button.setPadding(dp(12), dp(12), dp(12), dp(12));
+        button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        button.setMinimumHeight(dp(48));
+        button.setMinimumWidth(dp(48));
+        return button;
+    }
+
+    Button navButton(int labelRes, int iconRes) {
+        Button button = baseButton(activity.getString(labelRes));
+        button.setBackgroundColor(Color.TRANSPARENT);
+        button.setTextSize(12);
+        button.setMinHeight(dp(56));
+        button.setMinWidth(0);
+        button.setPadding(dp(4), dp(8), dp(4), dp(6));
+        button.setCompoundDrawablesWithIntrinsicBounds(0, iconRes, 0, 0);
+        button.setCompoundDrawablePadding(dp(3));
+        return button;
+    }
+
+    void selectNav(Button button, boolean selected) {
+        int tint = color(selected ? R.color.text_primary : R.color.text_secondary);
+        button.setTextColor(tint);
+        for (Drawable icon : button.getCompoundDrawables()) {
+            if (icon != null) {
+                icon.mutate().setTint(tint);
+            }
+        }
+        button.setSelected(selected);
     }
 
     TextView text(CharSequence value, int sizeSp, int colorRes) {
@@ -138,7 +224,7 @@ final class UiKit {
     Button compactButton(int stringRes) {
         Button button = secondaryButton(stringRes);
         button.setTextSize(12);
-        button.setMinHeight(dp(40));
+        button.setMinHeight(dp(48));
         button.setMinWidth(0);
         button.setSingleLine(true);
         button.setPadding(dp(4), 0, dp(4), 0);
@@ -150,7 +236,7 @@ final class UiKit {
         toggle.setText(stringRes);
         toggle.setTextSize(15);
         toggle.setTextColor(color(R.color.text_primary));
-        toggle.setMinHeight(dp(44));
+        toggle.setMinHeight(dp(48));
         toggle.setPadding(0, 0, 0, 0);
         toggle.setChecked(checked);
         return toggle;
@@ -199,6 +285,9 @@ final class UiKit {
         input.setHintTextColor(color(R.color.text_secondary));
         input.setSingleLine(singleLine);
         input.setHint(hintRes);
+        input.setBackgroundResource(R.drawable.bg_input);
+        input.setPadding(dp(12), dp(12), dp(12), dp(12));
+        input.setMinHeight(dp(48));
         return input;
     }
 

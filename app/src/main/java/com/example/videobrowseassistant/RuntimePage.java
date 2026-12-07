@@ -38,8 +38,6 @@ final class RuntimePage {
     private LinearLayout buildSettingsCard() {
         LinearLayout card = ui.card();
         card.addView(ui.sectionTitle(R.string.runtime_card_title), ui.matchWrap(0));
-        card.addView(ui.hint(R.string.runtime_card_intro), ui.matchWrap(7));
-
         preferences.edit().putBoolean(SessionKeys.AUTO_START, false).apply();
         autoStartSwitch = ui.toggle(R.string.runtime_auto_start, false);
         autoStartSwitch.setEnabled(false);
@@ -59,8 +57,6 @@ final class RuntimePage {
             SessionCommands.dispatch(SessionCommands.Command.KEEP_SCREEN_CHANGED);
         });
         card.addView(keepScreenSwitch, ui.matchWrap(12));
-        card.addView(ui.hint(R.string.runtime_keep_screen_hint), ui.matchWrap(0));
-
         card.addView(ui.text(R.string.runtime_notifications_label, 15, R.color.text_primary), ui.matchWrap(16));
         notificationState = ui.hint(R.string.status_checking);
         card.addView(notificationState, ui.matchWrap(4));
@@ -68,6 +64,27 @@ final class RuntimePage {
         notificationButton.setMinHeight(ui.dp(44));
         notificationButton.setOnClickListener(v -> host.requestNotificationAccess());
         card.addView(notificationButton, ui.matchWrap(8));
+        Button check = ui.secondaryButton(R.string.clean_check);
+        check.setOnClickListener(v -> host.navigateTo(MainActivity.Page.CHECK));
+        card.addView(check, ui.matchWrap(18));
+        Button diagnostics = ui.secondaryButton(R.string.diagnostics_card_title);
+        diagnostics.setOnClickListener(v -> host.navigateTo(MainActivity.Page.DIAGNOSTICS));
+        card.addView(diagnostics, ui.matchWrap(8));
+        Button history = ui.secondaryButton(R.string.clean_progress);
+        history.setOnClickListener(v -> host.navigateTo(MainActivity.Page.STATS));
+        card.addView(history, ui.matchWrap(8));
+        Button stop = ui.secondaryButton(R.string.clean_stop_all);
+        stop.setMinHeight(ui.dp(48));
+        stop.setTextColor(ui.color(R.color.status_error_text));
+        stop.setOnClickListener(v -> {
+            ReadOnlyPageProbeService.STATE.clear();
+            if (SessionStore.isRunning(preferences)) {
+                host.stopSession();
+            }
+            host.refreshAll();
+            host.toast(R.string.clean_stopped, false);
+        });
+        card.addView(stop, ui.matchWrap(18));
         return card;
     }
 

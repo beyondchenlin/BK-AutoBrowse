@@ -8,10 +8,8 @@ import android.content.ClipboardManager;
 import android.content.Intent;
 import android.os.SystemClock;
 import android.provider.Settings;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.Spinner;
 import android.widget.TextView;
 
 import org.json.JSONException;
@@ -24,7 +22,13 @@ final class PageProbePage {
     private final UiKit ui;
     private final PageProbeState state = ReadOnlyPageProbeService.STATE;
     private final Platform[] platforms = PreviewPlatformPolicy.researchPlatforms();
-    private final Spinner target;
+    private final PlatformPicker target;
+    private final Button settings;
+    private final LinearLayout advanced;
+    private final TextView pageValue;
+    private final TextView likeValue;
+    private final TextView favoriteValue;
+    private boolean expanded;
     private final TextView serviceState;
     private final TextView captureState;
     private final TextView detail;
@@ -37,59 +41,98 @@ final class PageProbePage {
         this.activity = activity;
         this.host = host;
         this.ui = host.ui();
-        card = ui.card();
-        card.addView(ui.sectionTitle(R.string.probe_title), ui.matchWrap(0));
-        card.addView(ui.hint(R.string.probe_intro), ui.matchWrap(7));
-        serviceState = ui.badge(R.string.probe_disconnected, 12);
-        card.addView(serviceState, ui.matchWrap(8));
-        Button settings = ui.secondaryButton(R.string.probe_enable);
-        settings.setMinHeight(ui.dp(48));
-        settings.setOnClickListener(v -> openSettings());
-        card.addView(settings, ui.matchWrap(8));
+        card = ui.column();
+        target = new PlatformPicker(activity, ui);
+        target.view.setContentDescription(activity.getString(R.string.probe_target));
+        card.addView(target.view, ui.matchWrap(0));
 
-        String[] labels = new String[platforms.length];
-        for (int i = 0; i < platforms.length; i++) {
-            labels[i] = activity.getString(platforms[i].labelRes);
-        }
-        target = new Spinner(activity);
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(activity,
-                android.R.layout.simple_spinner_item, labels);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        target.setAdapter(adapter);
-        target.setMinimumHeight(ui.dp(48));
-        target.setContentDescription(activity.getString(R.string.probe_target));
-        card.addView(ui.text(R.string.probe_target, 13, R.color.text_secondary), ui.matchWrap(14));
-        card.addView(target, ui.matchWrap(4));
+        LinearLayout action = ui.card();
+        serviceState = ui.text(R.string.probe_disconnected, 13, R.color.text_secondary);
+        serviceState.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        action.addView(serviceState, ui.matchWrap(0));
+        captureState = ui.text(R.string.probe_idle, 19, R.color.text_primary);
+        captureState.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        captureState.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        action.addView(captureState, ui.matchWrap(12));
+        settings = ui.secondaryButton(R.string.probe_enable);
+        settings.setMinHeight(ui.dp(48));
+        settings.setOnClickListener(v -> showPermissionDisclosure());
+        action.addView(settings, ui.matchWrap(12));
         arm = ui.primaryButton(R.string.probe_arm);
-        arm.setMinHeight(ui.dp(48));
-        arm.setOnClickListener(v -> confirmArm(false, false));
-        card.addView(arm, ui.matchWrap(8));
-        selfTest = ui.secondaryButton(R.string.probe_selftest);
-        selfTest.setMinHeight(ui.dp(48));
-        selfTest.setOnClickListener(v -> confirmArm(true, false));
-        card.addView(selfTest, ui.matchWrap(8));
-        negativeTest = ui.secondaryButton(R.string.observation_negative_test);
-        negativeTest.setMinHeight(ui.dp(48));
-        negativeTest.setOnClickListener(v -> confirmArm(true, true));
-        card.addView(negativeTest, ui.matchWrap(8));
-        captureState = ui.badge(R.string.probe_idle, 12);
-        card.addView(captureState, ui.matchWrap(12));
-        detail = ui.text("", 12, R.color.text_body);
-        detail.setTextIsSelectable(true);
-        card.addView(detail, ui.matchWrap(6));
+        arm.setMinHeight(ui.dp(52));
+        arm.setOnClickListener(v -> {
+            PageProbeState.Status status = state.status(SystemClock.elapsedRealtime());
+            if (status == PageProbeState.Status.ARMED || status == PageProbeState.Status.CAPTURING) {
+                clear();
+            } else {
+                confirmArm(false, false);
+            }
+        });
+        action.addView(arm, ui.matchWrap(12));
+        card.addView(action, ui.matchWrap(16));
+
+        LinearLayout result = ui.card();
+        pageValue = addResult(result, R.string.clean_page);
+        likeValue = addResult(result, R.string.clean_like);
+        favoriteValue = addResult(result, R.string.clean_favorite);
+        result.addView(ui.hint(R.string.clean_snapshot_note), ui.matchWrap(8));
+        card.addView(result, ui.matchWrap(12));
         Button refresh = ui.secondaryButton(R.string.probe_refresh);
         refresh.setMinHeight(ui.dp(48));
         refresh.setOnClickListener(v -> refresh());
-        card.addView(refresh, ui.matchWrap(8));
+        card.addView(refresh, ui.matchWrap(12));
+
+        Button more = ui.secondaryButton(R.string.clean_diagnostic_details);
+        more.setMinHeight(ui.dp(48));
+        advanced = ui.card();
+        more.setOnClickListener(v -> {
+            expanded = !expanded;
+            UiKit.setVisible(advanced, expanded);
+        });
+        card.addView(more, ui.matchWrap(8));
+        detail = ui.text("", 12, R.color.text_body);
+        detail.setTextIsSelectable(true);
+        advanced.addView(detail, ui.matchWrap(0));
+        selfTest = ui.secondaryButton(R.string.probe_selftest);
+        selfTest.setMinHeight(ui.dp(48));
+        selfTest.setOnClickListener(v -> confirmArm(true, false));
+        advanced.addView(selfTest, ui.matchWrap(8));
+        negativeTest = ui.secondaryButton(R.string.observation_negative_test);
+        negativeTest.setMinHeight(ui.dp(48));
+        negativeTest.setOnClickListener(v -> confirmArm(true, true));
+        advanced.addView(negativeTest, ui.matchWrap(8));
         export = ui.secondaryButton(R.string.probe_export);
         export.setMinHeight(ui.dp(48));
         export.setOnClickListener(v -> chooseEvidenceKind());
-        card.addView(export, ui.matchWrap(8));
+        advanced.addView(export, ui.matchWrap(8));
         Button clear = ui.secondaryButton(R.string.probe_clear);
         clear.setMinHeight(ui.dp(48));
         clear.setOnClickListener(v -> clear());
-        card.addView(clear, ui.matchWrap(8));
+        advanced.addView(clear, ui.matchWrap(8));
+        card.addView(advanced, ui.matchWrap(12));
+        UiKit.setVisible(advanced, false);
+        target.setOnSelectionChanged(this::clear);
         refresh();
+    }
+
+    private TextView addResult(LinearLayout parent, int label) {
+        LinearLayout row = ui.row();
+        row.setMinimumHeight(ui.dp(48));
+        row.addView(ui.text(label, 15, R.color.text_primary), ui.weighted(8));
+        TextView value = ui.text(R.string.observation_unknown, 13, R.color.text_secondary);
+        value.setGravity(android.view.Gravity.END);
+        row.addView(value, ui.weighted());
+        parent.addView(row, ui.matchWrap(0));
+        return value;
+    }
+
+    private void showPermissionDisclosure() {
+        new AlertDialog.Builder(activity)
+                .setTitle(R.string.probe_enable)
+                .setMessage(R.string.probe_intro)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.clean_continue, (dialog, which) -> openSettings())
+                .show();
     }
 
     private void openSettings() {
@@ -150,10 +193,19 @@ final class PageProbePage {
         }
         PageStructure result = state.result(now);
         detail.setText(result == null ? "" : describe(result));
-        ui.setEnabledLook(arm, connected && status != PageProbeState.Status.ARMED
-                && status != PageProbeState.Status.CAPTURING);
-        ui.setEnabledLook(selfTest, arm.isEnabled());
-        ui.setEnabledLook(negativeTest, arm.isEnabled());
+        UiKit.setVisible(detail, result != null);
+        PublicPageObservation observation = result == null ? PublicPageObservation.unknown() : result.observation;
+        pageValue.setText(result != null && result.synthetic
+                ? activity.getString(R.string.clean_simulated_result, activity.getString(pageLabel(observation)))
+                : activity.getString(pageLabel(observation)));
+        likeValue.setText(value(observation.like));
+        favoriteValue.setText(value(observation.favorite));
+        boolean active = status == PageProbeState.Status.ARMED || status == PageProbeState.Status.CAPTURING;
+        UiKit.setVisible(settings, !connected);
+        arm.setText(active ? R.string.clean_cancel_check : R.string.probe_arm);
+        ui.setEnabledLook(arm, connected);
+        ui.setEnabledLook(selfTest, connected && !active);
+        ui.setEnabledLook(negativeTest, connected && !active);
         ui.setEnabledLook(export, connected && PageProbeEvidence.exportable(result));
     }
 
@@ -164,12 +216,15 @@ final class PageProbePage {
                 sample.nodes, sample.editable, sample.scrollable, sample.fingerprint,
                 activity.getString(sample.partial ? R.string.probe_partial : R.string.probe_complete));
         PublicPageObservation observation = sample.observation;
-        int page = observation.page == PublicPageObservation.Page.NON_VIDEO
+        return structure + "\n" + activity.getString(R.string.observation_result,
+                activity.getString(pageLabel(observation)), value(observation.like), value(observation.favorite));
+    }
+
+    private int pageLabel(PublicPageObservation observation) {
+        return observation.page == PublicPageObservation.Page.NON_VIDEO
                 ? R.string.observation_nonvideo
                 : observation.page == PublicPageObservation.Page.VIDEO_CANDIDATE
                 ? R.string.observation_candidate : R.string.observation_unknown;
-        return structure + "\n" + activity.getString(R.string.observation_result,
-                activity.getString(page), value(observation.like), value(observation.favorite));
     }
 
     private String value(PublicPageObservation.Value value) {

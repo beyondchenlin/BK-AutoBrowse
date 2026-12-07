@@ -12,15 +12,18 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.graphics.Insets;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.view.View;
 import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityManager;
 import android.widget.Button;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -41,7 +44,9 @@ public class MainActivity extends Activity implements PageHost {
         TASK(R.string.page_task),
         INTERACTION(R.string.page_interaction),
         RUNTIME(R.string.page_runtime),
-        STATS(R.string.page_stats);
+        STATS(R.string.page_stats),
+        CHECK(R.string.clean_check),
+        DIAGNOSTICS(R.string.diagnostics_card_title);
 
         final int titleRes;
 
@@ -60,9 +65,12 @@ public class MainActivity extends Activity implements PageHost {
     private UiKit ui;
     private Page currentPage = Page.HOME;
     private TextView pageTitle;
-    private Button backButton;
-    private LinearLayout boundaryCard;
-    private LinearLayout navigationCard;
+    private ImageButton backButton;
+    private HomeCards homeCards;
+    private ScrollView contentScroll;
+    private ImageButton settingsButton;
+    private Button[] navigationButtons;
+    private final Page[] navigationPages = {Page.HOME, Page.TASK, Page.INTERACTION, Page.RUNTIME};
     private StatusCards statusCards;
     private TaskPage taskPage;
     private InteractionPage interactionPage;
@@ -235,42 +243,33 @@ public class MainActivity extends Activity implements PageHost {
 
     // ---- Layout ------------------------------------------------------------------------------
 
-    private ScrollView buildContent() {
-        LinearLayout root = ui.column();
-        root.setBackgroundColor(ui.color(R.color.surface));
-        int horizontal = ui.dp(20);
-        int top = ui.dp(18);
-        int bottom = ui.dp(28);
-        root.setPadding(horizontal, top, horizontal, bottom);
-
-        ScrollView scrollView = new ScrollView(this);
-        scrollView.setFillViewport(true);
-        scrollView.setClipToPadding(false);
-        scrollView.setBackgroundColor(ui.color(R.color.surface));
-        scrollView.addView(root, new ScrollView.LayoutParams(
-                ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            applyEdgeToEdge(scrollView, root, horizontal, top, bottom);
-        }
-
-        HomeCards home = new HomeCards(this, this);
-        root.addView(home.header, ui.matchWrap(0));
-
+    private LinearLayout buildContent() {
+        LinearLayout shell = ui.column();
+        shell.setBackgroundColor(ui.color(R.color.surface));
         LinearLayout pageHeader = ui.row();
-        pageTitle = ui.sectionTitle(currentPage.titleRes);
-        pageHeader.addView(pageTitle, ui.weighted());
-        backButton = ui.secondaryButton(R.string.action_back_home);
-        backButton.setMinHeight(ui.dp(40));
+        pageHeader.setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(12));
+        backButton = ui.iconButton(R.string.clean_back, R.drawable.ic_nav_back);
+        backButton.setContentDescription(getString(R.string.action_back_home));
         backButton.setOnClickListener(v -> navigateTo(Page.HOME));
-        pageHeader.addView(backButton, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, ui.dp(40)));
-        root.addView(pageHeader, ui.matchWrap(16));
+        pageHeader.addView(backButton, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
+        pageTitle = ui.text(currentPage.titleRes, 26, R.color.text_primary);
+        pageTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        pageHeader.addView(pageTitle, ui.weighted());
+        settingsButton = ui.iconButton(R.string.clean_settings, R.drawable.ic_nav_settings);
+        settingsButton.setOnClickListener(v -> navigateTo(Page.RUNTIME));
+        pageHeader.addView(settingsButton, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
+        shell.addView(pageHeader, ui.matchWrap(0));
 
-        boundaryCard = home.boundaryCard;
-        root.addView(boundaryCard, ui.matchWrap(18));
-        navigationCard = home.navigationCard;
-        root.addView(navigationCard, ui.matchWrap(12));
+        LinearLayout root = ui.column();
+        root.setPadding(ui.dp(18), ui.dp(4), ui.dp(18), ui.dp(24));
+        contentScroll = new ScrollView(this);
+        contentScroll.setFillViewport(true);
+        contentScroll.setClipToPadding(false);
+        contentScroll.setVerticalScrollBarEnabled(false);
+        contentScroll.addView(root, new ScrollView.LayoutParams(-1, -2));
+        shell.addView(contentScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
+        homeCards = new HomeCards(this, this);
         statusCards = new StatusCards(this, this);
         taskPage = new TaskPage(this, this);
         interactionPage = new InteractionPage(this, this);
@@ -279,40 +278,55 @@ public class MainActivity extends Activity implements PageHost {
         pageProbePage = new PageProbePage(this, this);
         statsPage = new StatsPage(this, this);
 
+        root.addView(homeCards.card, ui.matchWrap(0));
         root.addView(statusCards.serviceCard, ui.matchWrap(12));
-        root.addView(runtimePage.settingsCard, ui.matchWrap(12));
-        root.addView(pageProbePage.card, ui.matchWrap(12));
-        root.addView(taskPage.settingsCard, ui.matchWrap(12));
+        root.addView(taskPage.settingsCard, ui.matchWrap(0));
         root.addView(taskPage.targetingCard, ui.matchWrap(12));
+        root.addView(localResearchPage.card, ui.matchWrap(0));
         root.addView(interactionPage.commentCard, ui.matchWrap(12));
-        root.addView(localResearchPage.card, ui.matchWrap(12));
         root.addView(interactionPage.gateway.card, ui.matchWrap(12));
+        root.addView(pageProbePage.card, ui.matchWrap(0));
+        root.addView(statsPage.card, ui.matchWrap(0));
         root.addView(statusCards.sessionCard, ui.matchWrap(12));
-        root.addView(statsPage.card, ui.matchWrap(12));
-        root.addView(runtimePage.diagnosticsCard, ui.matchWrap(12));
+        root.addView(runtimePage.settingsCard, ui.matchWrap(0));
+        root.addView(runtimePage.diagnosticsCard, ui.matchWrap(0));
 
-        root.addView(home.footer, ui.matchWrap(20));
-        return scrollView;
+        LinearLayout navigation = ui.row();
+        navigation.setBackgroundColor(ui.color(R.color.card));
+        navigation.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(4));
+        int[] labels = {R.string.clean_overview, R.string.clean_browse, R.string.clean_drafts,
+                R.string.clean_settings};
+        int[] icons = {R.drawable.ic_nav_home, R.drawable.ic_nav_play, R.drawable.ic_nav_draft,
+                R.drawable.ic_nav_settings};
+        navigationButtons = new Button[navigationPages.length];
+        for (int i = 0; i < navigationPages.length; i++) {
+            Page destination = navigationPages[i];
+            Button button = ui.navButton(labels[i], icons[i]);
+            button.setOnClickListener(v -> navigateTo(destination));
+            navigationButtons[i] = button;
+            navigation.addView(button, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        View navigationDivider = new View(this);
+        navigationDivider.setBackgroundColor(ui.color(R.color.border));
+        shell.addView(navigationDivider, new LinearLayout.LayoutParams(-1, ui.dp(1)));
+        shell.addView(navigation, ui.matchWrap(0));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            applyEdgeToEdge(shell);
+        }
+        return shell;
     }
 
-    /**
-     * Android 15+ always draws apps edge-to-edge when targeting SDK 35+. Opt in from Android 11
-     * for consistent behavior and pad the content by the system bar and cutout insets so the
-     * header and the last buttons are never covered.
-     */
+    /** Keep fixed navigation and the last action outside system bars and the keyboard. */
     @SuppressWarnings("deprecation")
-    private void applyEdgeToEdge(ScrollView scrollView, LinearLayout root,
-                                 int horizontal, int top, int bottom) {
+    private void applyEdgeToEdge(LinearLayout shell) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return;
         }
         getWindow().setDecorFitsSystemWindows(false);
-        scrollView.setOnApplyWindowInsetsListener((view, insets) -> {
+        shell.setOnApplyWindowInsetsListener((view, insets) -> {
             Insets bars = insets.getInsets(WindowInsets.Type.systemBars()
-                    | WindowInsets.Type.displayCutout()
-                    | WindowInsets.Type.ime());
-            root.setPadding(horizontal + bars.left, top + bars.top,
-                    horizontal + bars.right, bottom + bars.bottom);
+                    | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+            shell.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return WindowInsets.CONSUMED;
         });
     }
@@ -324,32 +338,42 @@ public class MainActivity extends Activity implements PageHost {
         if (currentPage == Page.INTERACTION && page != Page.INTERACTION) {
             localResearchPage.clear();
         }
-        if (currentPage == Page.RUNTIME && page != Page.RUNTIME) {
+        if (currentPage == Page.CHECK && page != Page.CHECK) {
             pageProbePage.clear();
         }
         currentPage = page == null ? Page.HOME : page;
         applyPageVisibility();
+        contentScroll.post(() -> contentScroll.scrollTo(0, 0));
         refreshAll();
     }
 
     private void applyPageVisibility() {
-        pageTitle.setText(currentPage.titleRes);
         boolean home = currentPage == Page.HOME;
-        UiKit.setVisible(backButton, !home);
-        UiKit.setVisible(boundaryCard, home);
-        UiKit.setVisible(navigationCard, home);
+        pageTitle.setText(home ? R.string.clean_app_title : currentPage.titleRes);
+        UiKit.setVisible(backButton, currentPage == Page.TASK || currentPage == Page.CHECK
+                || currentPage == Page.STATS || currentPage == Page.DIAGNOSTICS);
+        UiKit.setVisible(settingsButton, home);
+        UiKit.setVisible(homeCards.card, home);
         UiKit.setVisible(statusCards.serviceCard, false);
-        UiKit.setVisible(statusCards.sessionCard, home || currentPage == Page.RUNTIME);
+        UiKit.setVisible(statusCards.sessionCard, currentPage == Page.STATS
+                && SessionStore.isRunning(preferences));
         UiKit.setVisible(runtimePage.settingsCard, currentPage == Page.RUNTIME);
-        UiKit.setVisible(pageProbePage.card, currentPage == Page.RUNTIME);
-        UiKit.setVisible(runtimePage.diagnosticsCard, currentPage == Page.RUNTIME);
+        UiKit.setVisible(pageProbePage.card, currentPage == Page.CHECK);
+        UiKit.setVisible(runtimePage.diagnosticsCard, currentPage == Page.DIAGNOSTICS);
         UiKit.setVisible(taskPage.settingsCard, currentPage == Page.TASK);
         UiKit.setVisible(taskPage.targetingCard, false);
         UiKit.setVisible(interactionPage.commentCard, false);
         UiKit.setVisible(interactionPage.gateway.card, false);
         UiKit.setVisible(localResearchPage.card, currentPage == Page.INTERACTION);
-        UiKit.setVisible(statsPage.card, home || currentPage == Page.STATS);
+        UiKit.setVisible(statsPage.card, currentPage == Page.STATS);
         statsPage.setDetailed(currentPage == Page.STATS);
+        for (int i = 0; i < navigationPages.length; i++) {
+            boolean selected = currentPage == navigationPages[i]
+                    || (navigationPages[i] == Page.TASK
+                        && (currentPage == Page.CHECK || currentPage == Page.STATS))
+                    || (navigationPages[i] == Page.RUNTIME && currentPage == Page.DIAGNOSTICS);
+            ui.selectNav(navigationButtons[i], selected);
+        }
         updateBackCallback();
     }
 
@@ -427,6 +451,10 @@ public class MainActivity extends Activity implements PageHost {
         runtimePage.refresh();
         pageProbePage.refresh();
         statsPage.refresh();
+        statsPage.refreshProgress(taskPage);
+        homeCards.refresh(taskPage);
+        UiKit.setVisible(statusCards.sessionCard, currentPage == Page.STATS
+                && SessionStore.isRunning(preferences));
     }
 
     @Override

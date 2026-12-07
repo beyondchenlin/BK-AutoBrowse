@@ -3,9 +3,13 @@ package com.example.videobrowseassistant;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
+import android.graphics.Typeface;
+import android.view.Gravity;
 import android.text.format.DateFormat;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import java.util.Date;
@@ -22,32 +26,107 @@ final class StatsPage {
     final TextView detailSummary;
     final LinearLayout historyContainer;
     final Button clearButton;
+    private final TextView progressCount;
+    private final TextView progressCaption;
+    private final ProgressRing ring;
+    private final LinearLayout platformRows;
+    private final LinearLayout historySection;
+    private boolean historyExpanded;
 
     StatsPage(Activity activity, PageHost host) {
         this.activity = activity;
         this.host = host;
         this.ui = host.ui();
         this.preferences = host.preferences();
-        card = ui.card();
-        card.addView(ui.sectionTitle(R.string.stats_card_title), ui.matchWrap(0));
-        homeSummary = ui.badge(R.string.stats_empty_compact, 13);
-        card.addView(homeSummary, ui.matchWrap(10));
+        card = ui.column();
+        LinearLayout progress = ui.card();
+        FrameLayout dial = new FrameLayout(activity);
+        ring = new ProgressRing(activity);
+        FrameLayout.LayoutParams ringParams = new FrameLayout.LayoutParams(ui.dp(164), ui.dp(164));
+        ringParams.gravity = Gravity.CENTER;
+        dial.addView(ring, ringParams);
+        LinearLayout value = ui.column();
+        value.setGravity(Gravity.CENTER);
+        progressCount = ui.text("0 / 0", 27, R.color.text_primary);
+        progressCount.setTypeface(Typeface.DEFAULT_BOLD);
+        progressCount.setGravity(Gravity.CENTER);
+        value.addView(progressCount, ui.matchWrap(0));
+        progressCaption = ui.text(R.string.session_idle, 12, R.color.text_secondary);
+        progressCaption.setGravity(Gravity.CENTER);
+        value.addView(progressCaption, ui.matchWrap(6));
+        FrameLayout.LayoutParams valueParams = new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER);
+        dial.addView(value, valueParams);
+        progress.addView(dial, new LinearLayout.LayoutParams(-1, ui.dp(190)));
+        homeSummary = ui.text(R.string.stats_empty_compact, 13, R.color.text_secondary);
+        homeSummary.setGravity(Gravity.CENTER);
+        progress.addView(homeSummary, ui.matchWrap(8));
+        card.addView(progress, ui.matchWrap(0));
+
+        platformRows = ui.card();
+        card.addView(platformRows, ui.matchWrap(14));
+
+        historySection = ui.card();
+        Button history = ui.secondaryButton(R.string.clean_history);
+        history.setMinHeight(ui.dp(48));
+        history.setOnClickListener(v -> {
+            historyExpanded = !historyExpanded;
+            UiKit.setVisible(historySection, historyExpanded);
+        });
+        card.addView(history, ui.matchWrap(14));
         detailSummary = ui.text(R.string.stats_loading, 13, R.color.text_primary);
         detailSummary.setLineSpacing(0f, 1.18f);
-        card.addView(detailSummary, ui.matchWrap(10));
+        historySection.addView(detailSummary, ui.matchWrap(0));
         historyContainer = ui.column();
-        card.addView(historyContainer, ui.matchWrap(10));
+        historySection.addView(historyContainer, ui.matchWrap(10));
         clearButton = ui.secondaryButton(R.string.action_clear_stats);
-        clearButton.setMinHeight(ui.dp(44));
+        clearButton.setMinHeight(ui.dp(48));
         clearButton.setOnClickListener(v -> confirmClear());
-        card.addView(clearButton, ui.matchWrap(10));
+        historySection.addView(clearButton, ui.matchWrap(10));
+        card.addView(historySection, ui.matchWrap(12));
+        UiKit.setVisible(historySection, false);
     }
 
-    /** Detailed rows are only visible on the stats page; the home page shows the summary. */
     void setDetailed(boolean detailed) {
-        UiKit.setVisible(detailSummary, detailed);
-        UiKit.setVisible(historyContainer, detailed);
-        UiKit.setVisible(clearButton, detailed);
+        UiKit.setVisible(historySection, detailed && historyExpanded);
+    }
+
+    void refreshProgress(TaskPage task) {
+        boolean running = SessionStore.isRunning(preferences);
+        SessionStore.Progress current = SessionStore.progress(preferences);
+        java.util.List<String> queue = running && !current.isEmpty()
+                ? current.queue : task.orderedSelectedPackages();
+        int quota = running && !current.isEmpty() ? current.quota : task.videosPerApp();
+        int total = queue.size() * quota;
+        int count = running ? Math.min(total, TaskStatsStore.activeVideoRecords(preferences)) : 0;
+        progressCount.setText(ui.string(R.string.clean_progress_value, count, total));
+        progressCaption.setText(running ? R.string.clean_recorded_progress : R.string.session_idle);
+        ring.setFraction(total == 0 ? 0f : count / (float) total);
+        platformRows.removeAllViews();
+        for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
+            LinearLayout line = ui.row();
+            line.addView(ui.platformIcon(platform, 32),
+                    new LinearLayout.LayoutParams(ui.dp(32), ui.dp(32)));
+            LinearLayout body = ui.column();
+            body.setPadding(ui.dp(10), 0, 0, 0);
+            LinearLayout header = ui.row();
+            header.addView(ui.text(platform.labelRes, 15, R.color.text_primary), ui.weighted());
+            int index = queue.indexOf(platform.packageName);
+            boolean known = !running || index >= current.activeIndex;
+            int completed = running && index == current.activeIndex ? current.activeVideos : 0;
+            String status = index < 0 ? ui.string(R.string.clean_not_selected)
+                    : known ? ui.string(R.string.clean_progress_value, completed, quota)
+                    : ui.string(R.string.clean_progress_unknown, quota);
+            header.addView(ui.text(status, 13, R.color.text_secondary), ui.wrap());
+            body.addView(header, ui.matchWrap(0));
+            ProgressBar bar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(Math.max(1, quota));
+            bar.setProgress(index < 0 || !known ? 0 : completed);
+            bar.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            body.addView(bar, new LinearLayout.LayoutParams(-1, ui.dp(8)));
+            line.addView(body, ui.weighted());
+            line.setMinimumHeight(ui.dp(58));
+            platformRows.addView(line, ui.matchWrap(5));
+        }
     }
 
     private void confirmClear() {

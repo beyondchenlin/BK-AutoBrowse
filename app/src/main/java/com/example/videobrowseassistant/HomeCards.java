@@ -1,94 +1,101 @@
 package com.example.videobrowseassistant;
 
 import android.app.Activity;
-import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.view.Gravity;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** Home-only content: app header, usage boundary, page navigation and the version footer. */
+/** Home overview. Data is read from the existing task and statistics stores. */
 final class HomeCards {
-    private final Activity activity;
+    final LinearLayout card;
     private final PageHost host;
     private final UiKit ui;
-
-    final LinearLayout header;
-    final LinearLayout boundaryCard;
-    final LinearLayout navigationCard;
-    final TextView footer;
+    private final Button start;
+    private final TextView plan;
+    private final TextView videos;
+    private final TextView batches;
+    private final TextView platforms;
 
     HomeCards(Activity activity, PageHost host) {
-        this.activity = activity;
         this.host = host;
-        this.ui = host.ui();
-        header = buildHeader();
-        boundaryCard = buildBoundaryCard();
-        navigationCard = buildNavigationCard();
-        footer = ui.text(ui.string(R.string.footer_version, installedVersion(),
-                SessionTaskQueue.MAX_TASK_QUOTA), 12, R.color.text_secondary);
-        footer.setGravity(Gravity.CENTER_HORIZONTAL);
-    }
-
-    private LinearLayout buildHeader() {
-        LinearLayout row = ui.row();
-        LinearLayout titleColumn = ui.column();
-        TextView title = ui.text(R.string.app_name, 27, R.color.text_primary);
-        title.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-        titleColumn.addView(title, ui.matchWrap(0));
-        titleColumn.addView(ui.text(R.string.app_subtitle, 14, R.color.text_secondary), ui.matchWrap(4));
-        row.addView(titleColumn, ui.weighted());
-        TextView badge = ui.text(R.string.app_badge, 12, R.color.brand_blue);
-        badge.setGravity(Gravity.CENTER);
-        badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        badge.setBackgroundResource(R.drawable.bg_badge);
-        badge.setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6));
-        row.addView(badge, ui.wrap());
-        return row;
-    }
-
-    private LinearLayout buildBoundaryCard() {
-        LinearLayout card = ui.card();
-        card.addView(ui.sectionTitle(R.string.boundary_card_title), ui.matchWrap(0));
-        TextView copy = ui.text(R.string.boundary_card_body, 13, R.color.text_body);
-        copy.setLineSpacing(0f, 1.12f);
-        card.addView(copy, ui.matchWrap(7));
-        return card;
-    }
-
-    private LinearLayout buildNavigationCard() {
-        LinearLayout card = ui.card();
-        card.addView(ui.sectionTitle(R.string.nav_card_title), ui.matchWrap(0));
-        card.addView(ui.hint(R.string.nav_card_intro), ui.matchWrap(7));
-        LinearLayout firstRow = ui.row();
-        firstRow.addView(navigationButton(R.string.nav_task, MainActivity.Page.TASK), ui.weighted(8));
-        firstRow.addView(navigationButton(R.string.nav_interaction, MainActivity.Page.INTERACTION),
-                ui.weighted(0));
-        card.addView(firstRow, ui.matchWrap(10));
-        LinearLayout secondRow = ui.row();
-        secondRow.addView(navigationButton(R.string.nav_runtime, MainActivity.Page.RUNTIME), ui.weighted(8));
-        secondRow.addView(navigationButton(R.string.nav_stats, MainActivity.Page.STATS), ui.weighted(0));
-        card.addView(secondRow, ui.matchWrap(8));
-        return card;
-    }
-
-    private Button navigationButton(int labelRes, MainActivity.Page page) {
-        Button button = ui.secondaryButton(labelRes);
-        button.setTextSize(13);
-        button.setMinHeight(ui.dp(58));
-        button.setOnClickListener(v -> host.navigateTo(page));
-        return button;
-    }
-
-    @SuppressWarnings("deprecation")
-    private String installedVersion() {
-        try {
-            String version = activity.getPackageManager()
-                    .getPackageInfo(activity.getPackageName(), 0).versionName;
-            return version == null ? "?" : version;
-        } catch (PackageManager.NameNotFoundException ignored) {
-            return "?";
+        ui = host.ui();
+        card = ui.column();
+        LinearLayout shortcuts = ui.row();
+        for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
+            LinearLayout tile = ui.card();
+            tile.setPadding(ui.dp(3), ui.dp(12), ui.dp(3), ui.dp(12));
+            tile.setGravity(Gravity.CENTER);
+            tile.setClickable(true);
+            tile.setFocusable(true);
+            tile.setContentDescription(activity.getString(platform.labelRes));
+            tile.setOnClickListener(v -> MainActivity.launchPlatform(activity, platform.packageName));
+            tile.addView(ui.platformIcon(platform, 40), new LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)));
+            TextView label = ui.text(platform.labelRes, 12, R.color.text_primary);
+            label.setGravity(Gravity.CENTER);
+            tile.addView(label, ui.matchWrap(8));
+            LinearLayout.LayoutParams cell = ui.weighted(platform == Platform.REDNOTE ? 0 : 6);
+            shortcuts.addView(tile, cell);
         }
+        card.addView(shortcuts, ui.matchWrap(0));
+
+        start = ui.primaryButton(R.string.clean_browse_start);
+        start.setMinHeight(ui.dp(54));
+        start.setOnClickListener(v -> host.navigateTo(SessionStore.isRunning(host.preferences())
+                ? MainActivity.Page.STATS : MainActivity.Page.TASK));
+        card.addView(start, ui.matchWrap(24));
+
+        LinearLayout task = ui.card();
+        task.addView(ui.sectionTitle(R.string.clean_task), ui.matchWrap(0));
+        plan = ui.text("", 14, R.color.text_secondary);
+        task.addView(plan, ui.matchWrap(12));
+        Button edit = ui.secondaryButton(R.string.clean_task_edit);
+        edit.setOnClickListener(v -> host.navigateTo(MainActivity.Page.TASK));
+        task.addView(edit, ui.matchWrap(14));
+        card.addView(task, ui.matchWrap(24));
+
+        LinearLayout summary = ui.card();
+        LinearLayout header = ui.row();
+        header.addView(ui.sectionTitle(R.string.clean_records), ui.weighted());
+        Button history = ui.secondaryButton(R.string.clean_progress);
+        history.setOnClickListener(v -> host.navigateTo(MainActivity.Page.STATS));
+        header.addView(history, ui.wrap());
+        summary.addView(header, ui.matchWrap(0));
+        LinearLayout metrics = ui.row();
+        videos = addMetric(metrics, R.string.clean_video_records);
+        batches = addMetric(metrics, R.string.clean_batches);
+        platforms = addMetric(metrics, R.string.clean_platform_records);
+        summary.addView(metrics, ui.matchWrap(16));
+        card.addView(summary, ui.matchWrap(16));
+
+        Button check = ui.secondaryButton(R.string.clean_check);
+        check.setOnClickListener(v -> host.navigateTo(MainActivity.Page.CHECK));
+        card.addView(check, ui.matchWrap(18));
+    }
+
+    private TextView addMetric(LinearLayout row, int labelRes) {
+        LinearLayout cell = ui.column();
+        cell.setGravity(Gravity.CENTER);
+        TextView value = ui.text("0", 25, R.color.text_primary);
+        value.setTypeface(Typeface.DEFAULT_BOLD);
+        value.setGravity(Gravity.CENTER);
+        cell.addView(value, ui.matchWrap(0));
+        TextView label = ui.text(labelRes, 12, R.color.text_secondary);
+        label.setGravity(Gravity.CENTER);
+        cell.addView(label, ui.matchWrap(6));
+        row.addView(cell, ui.weighted());
+        return value;
+    }
+
+    void refresh(TaskPage task) {
+        TaskStatsStore.Snapshot data = TaskStatsStore.snapshot(host.preferences());
+        videos.setText(String.valueOf(data.completedVideoTasks));
+        batches.setText(String.valueOf(data.completedBatches));
+        platforms.setText(String.valueOf(data.completedPlatformTasks));
+        int count = task.orderedSelectedPackages().size();
+        plan.setText(ui.string(R.string.clean_plan_summary, count, count * task.videosPerApp()));
+        start.setText(SessionStore.isRunning(host.preferences())
+                ? R.string.clean_progress : R.string.clean_browse_start);
     }
 }

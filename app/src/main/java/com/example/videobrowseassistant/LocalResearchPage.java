@@ -23,7 +23,7 @@ final class LocalResearchPage {
     private final PageHost host;
     private final UiKit ui;
     private final Platform[] platforms = PreviewPlatformPolicy.researchPlatforms();
-    private final Spinner platform;
+    private final PlatformPicker platform;
     private final EditText notes;
     private final EditText topic;
     private final EditText draft;
@@ -42,38 +42,34 @@ final class LocalResearchPage {
         this.activity = activity;
         this.host = host;
         this.ui = host.ui();
-        card = ui.card();
-        card.addView(ui.sectionTitle(R.string.review_title), ui.matchWrap(0));
-        card.addView(ui.hint(R.string.review_intro), ui.matchWrap(7));
-        String[] labels = new String[platforms.length];
-        for (int i = 0; i < platforms.length; i++) {
-            labels[i] = activity.getString(platforms[i].labelRes);
-        }
-        platform = makeSpinner(labels, R.string.review_platform);
-        card.addView(ui.text(R.string.review_platform, 13, R.color.text_secondary), ui.matchWrap(12));
-        card.addView(platform, ui.matchWrap(4));
+        card = ui.column();
+        platform = new PlatformPicker(activity, ui);
+        platform.view.setContentDescription(activity.getString(R.string.review_platform));
+        card.addView(platform.view, ui.matchWrap(0));
+
+        LinearLayout content = ui.card();
+        LinearLayout header = ui.row();
+        header.addView(ui.sectionTitle(R.string.review_note_label), ui.weighted());
         Button open = ui.secondaryButton(R.string.review_open_platform);
         open.setMinHeight(ui.dp(48));
         open.setOnClickListener(v -> {
             invalidateConfirmation();
             MainActivity.launchPlatform(activity, selectedPlatform());
         });
-        card.addView(open, ui.matchWrap(8));
-        card.addView(ui.hint(R.string.review_rule_pending), ui.matchWrap(7));
+        header.addView(open, ui.wrap());
+        content.addView(header, ui.matchWrap(0));
         shareSource = ui.hint(R.string.share_source_none);
         shareSource.setId(R.id.research_share_source);
-        card.addView(shareSource, ui.matchWrap(7));
-
-        card.addView(ui.text(R.string.review_note_label, 13, R.color.text_secondary), ui.matchWrap(14));
+        content.addView(shareSource, ui.matchWrap(6));
         notes = ui.editText(R.string.review_note_hint, false);
         notes.setMinLines(3);
         notes.setId(R.id.research_notes);
         notes.setSaveEnabled(false);
-        card.addView(notes, ui.matchWrap(4));
-        card.addView(ui.text(R.string.review_topic_label, 13, R.color.text_secondary), ui.matchWrap(12));
+        content.addView(notes, ui.matchWrap(8));
+        content.addView(ui.text(R.string.review_topic_label, 13, R.color.text_secondary), ui.matchWrap(12));
         topic = ui.editText(R.string.review_topic_hint, true);
         topic.setSaveEnabled(false);
-        card.addView(topic, ui.matchWrap(4));
+        content.addView(topic, ui.matchWrap(4));
         relevance = ui.hint(R.string.review_match_idle);
         Button match = ui.secondaryButton(R.string.review_match);
         match.setMinHeight(ui.dp(48));
@@ -82,8 +78,8 @@ final class LocalResearchPage {
                     new ContentTargeting.Config(true, topic.getText().toString(), ""));
             relevance.setText(activity.getString(R.string.review_match_result, result.reason));
         });
-        card.addView(match, ui.matchWrap(8));
-        card.addView(relevance, ui.matchWrap(6));
+        content.addView(match, ui.matchWrap(8));
+        content.addView(relevance, ui.matchWrap(6));
 
         confirmed = new CheckBox(activity);
         confirmed.setText(R.string.review_confirm);
@@ -91,41 +87,55 @@ final class LocalResearchPage {
         confirmed.setMinHeight(ui.dp(48));
         confirmed.setSaveEnabled(false);
         confirmed.setId(R.id.research_confirmed);
-        card.addView(confirmed, ui.matchWrap(12));
+        content.addView(confirmed, ui.matchWrap(8));
+        card.addView(content, ui.matchWrap(14));
+
+        LinearLayout editor = ui.card();
+        editor.addView(ui.sectionTitle(R.string.review_draft_label), ui.matchWrap(0));
+        draft = ui.editText(R.string.review_draft_hint, false);
+        draft.setId(R.id.research_draft);
+        draft.setMinLines(5);
+        draft.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+        draft.setSaveEnabled(false);
+        editor.addView(draft, ui.matchWrap(10));
+        LinearLayout actions = ui.row();
+        generate = ui.secondaryButton(R.string.review_generate);
+        generate.setId(R.id.research_generate);
+        generate.setMinHeight(ui.dp(48));
+        generate.setOnClickListener(v -> chooseDraft());
+        actions.addView(generate, ui.weighted(8));
+        copy = ui.primaryButton(R.string.review_copy);
+        copy.setId(R.id.research_copy);
+        copy.setMinHeight(ui.dp(48));
+        copy.setOnClickListener(v -> reviewCopy());
+        actions.addView(copy, ui.weighted());
+        editor.addView(actions, ui.matchWrap(10));
+        card.addView(editor, ui.matchWrap(12));
 
         String[] states = new String[]{activity.getString(R.string.review_unknown),
                 activity.getString(R.string.review_present), activity.getString(R.string.review_absent)};
         like = makeSpinner(states, R.string.review_like);
         favorite = makeSpinner(states, R.string.review_favorite);
-        card.addView(ui.text(R.string.review_like, 13, R.color.text_secondary), ui.matchWrap(12));
-        card.addView(like, ui.matchWrap(2));
-        card.addView(ui.text(R.string.review_favorite, 13, R.color.text_secondary), ui.matchWrap(8));
-        card.addView(favorite, ui.matchWrap(2));
+        LinearLayout manual = ui.card();
+        manual.addView(ui.text(R.string.review_like, 13, R.color.text_secondary), ui.matchWrap(0));
+        manual.addView(like, ui.matchWrap(2));
+        manual.addView(ui.text(R.string.review_favorite, 13, R.color.text_secondary), ui.matchWrap(8));
+        manual.addView(favorite, ui.matchWrap(2));
         observations = ui.hint(R.string.review_no_verification);
-        card.addView(observations, ui.matchWrap(7));
-
-        card.addView(ui.text(R.string.review_draft_label, 13, R.color.text_secondary), ui.matchWrap(16));
-        draft = ui.editText(R.string.review_draft_hint, false);
-        draft.setId(R.id.research_draft);
-        draft.setMinLines(2);
-        draft.setSaveEnabled(false);
-        card.addView(draft, ui.matchWrap(4));
-        generate = ui.secondaryButton(R.string.review_generate);
-        generate.setId(R.id.research_generate);
-        generate.setMinHeight(ui.dp(48));
-        generate.setOnClickListener(v -> chooseDraft());
-        card.addView(generate, ui.matchWrap(8));
-        copy = ui.primaryButton(R.string.review_copy);
-        copy.setId(R.id.research_copy);
-        copy.setMinHeight(ui.dp(48));
-        copy.setOnClickListener(v -> reviewCopy());
-        card.addView(copy, ui.matchWrap(8));
+        manual.addView(observations, ui.matchWrap(7));
+        Button showManual = ui.secondaryButton(R.string.clean_manual_records);
+        showManual.setMinHeight(ui.dp(48));
+        showManual.setOnClickListener(v -> UiKit.setVisible(manual,
+                manual.getVisibility() != android.view.View.VISIBLE));
+        card.addView(showManual, ui.matchWrap(12));
+        card.addView(manual, ui.matchWrap(8));
+        UiKit.setVisible(manual, false);
         Button clear = ui.secondaryButton(R.string.review_clear);
         clear.setMinHeight(ui.dp(48));
         clear.setOnClickListener(v -> clear());
         card.addView(clear, ui.matchWrap(8));
 
-        platform.setOnItemSelectedListener(listener(this::invalidateConfirmation));
+        platform.setOnSelectionChanged(this::invalidateConfirmation);
         like.setOnItemSelectedListener(listener(this::refresh));
         favorite.setOnItemSelectedListener(listener(this::refresh));
         notes.addTextChangedListener(UiKit.afterChange(value -> invalidateConfirmation()));

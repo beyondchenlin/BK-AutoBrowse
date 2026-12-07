@@ -4,8 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
@@ -30,7 +30,8 @@ final class TaskPage {
 
     final LinearLayout settingsCard;
     final LinearLayout targetingCard;
-    private Button targetSelectionButton;
+    private final List<CheckBox> platformChecks = new ArrayList<>();
+    private boolean refreshingChecks;
     private TextView targetSummary;
     private SeekBar quotaSeekBar;
     private TextView quotaValue;
@@ -54,39 +55,64 @@ final class TaskPage {
     // ---- Views -------------------------------------------------------------------------------
 
     private LinearLayout buildSettingsCard() {
+        LinearLayout page = ui.column();
         LinearLayout card = ui.card();
-        card.addView(ui.sectionTitle(R.string.task_card_title), ui.matchWrap(0));
-        card.addView(ui.hint(R.string.task_card_intro), ui.matchWrap(7));
-        card.addView(ui.text(R.string.task_platform_label, 13, R.color.text_secondary), ui.matchWrap(14));
-
-        targetSelectionButton = ui.secondaryButton(R.string.action_select_platforms);
-        targetSelectionButton.setMinHeight(ui.dp(48));
-        targetSelectionButton.setOnClickListener(v -> showSelectionDialog());
-        card.addView(targetSelectionButton, ui.matchWrap(8));
-
-        LinearLayout groupActions = ui.row();
-        Button domestic = ui.compactButton(R.string.action_select_domestic);
-        domestic.setOnClickListener(v -> selectGroup(false));
-        groupActions.addView(domestic, ui.equalActionParams(5));
+        LinearLayout heading = ui.row();
+        heading.addView(ui.sectionTitle(R.string.clean_platforms), ui.weighted());
+        Button all = ui.compactButton(R.string.clean_select_all);
+        all.setMinWidth(ui.dp(56));
+        all.setOnClickListener(v -> selectGroup(false));
+        heading.addView(all, ui.wrap());
         Button clear = ui.compactButton(R.string.action_clear_selection);
+        clear.setMinWidth(ui.dp(48));
         clear.setOnClickListener(v -> clearSelection());
-        groupActions.addView(clear, ui.equalActionParams(0));
-        card.addView(groupActions, ui.matchWrap(8));
-
-        targetSummary = ui.badge(R.string.task_summary_loading, 12);
+        heading.addView(clear, ui.wrap());
+        card.addView(heading, ui.matchWrap(0));
+        for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
+            LinearLayout row = ui.row();
+            row.setMinimumHeight(ui.dp(56));
+            row.addView(ui.platformIcon(platform, 34), new LinearLayout.LayoutParams(ui.dp(34), ui.dp(34)));
+            CheckBox check = new CheckBox(activity);
+            check.setTextColor(ui.color(R.color.text_primary));
+            check.setTextSize(16);
+            check.setMinHeight(ui.dp(52));
+            check.setButtonTintList(android.content.res.ColorStateList.valueOf(ui.color(R.color.brand_blue)));
+            check.setPadding(ui.dp(10), 0, 0, 0);
+            boolean installed = isInstalled(activity, platform);
+            check.setText(installed ? activity.getString(platform.labelRes)
+                    : ui.string(R.string.platform_not_installed, activity.getString(platform.labelRes)));
+            check.setChecked(installed && checkedPackages.contains(platform.packageName));
+            check.setEnabled(installed);
+            check.setOnCheckedChangeListener((button, selected) -> {
+                if (refreshingChecks) {
+                    return;
+                }
+                Set<String> next = new LinkedHashSet<>(checkedPackages);
+                if (selected && isInstalled(activity, platform)) {
+                    next.add(platform.packageName);
+                } else {
+                    next.remove(platform.packageName);
+                }
+                applySelection(next);
+            });
+            platformChecks.add(check);
+            row.addView(check, ui.weighted());
+            card.addView(row, ui.matchWrap(4));
+        }
+        targetSummary = ui.text(R.string.task_summary_loading, 12, R.color.text_secondary);
         card.addView(targetSummary, ui.matchWrap(8));
+        page.addView(card, ui.matchWrap(0));
 
+        LinearLayout quota = ui.card();
         LinearLayout quotaHeader = ui.row();
-        quotaHeader.addView(ui.text(R.string.task_quota_label, 13, R.color.text_secondary), ui.weighted());
-        quotaValue = ui.text("", 13, R.color.brand_blue);
-        quotaValue.setBackgroundResource(R.drawable.bg_badge);
-        quotaValue.setPadding(ui.dp(9), ui.dp(5), ui.dp(9), ui.dp(5));
+        quotaHeader.addView(ui.sectionTitle(R.string.clean_quota), ui.weighted());
+        quotaValue = ui.text("", 16, R.color.text_primary);
         quotaHeader.addView(quotaValue, ui.wrap());
-        card.addView(quotaHeader, ui.matchWrap(18));
+        quota.addView(quotaHeader, ui.matchWrap(0));
 
         quotaSeekBar = new SeekBar(activity);
         quotaSeekBar.setMax(MAX_VIDEOS - MIN_VIDEOS);
-        quotaSeekBar.setContentDescription(activity.getString(R.string.task_quota_label));
+        quotaSeekBar.setContentDescription(activity.getString(R.string.clean_quota));
         int savedQuota = SessionTaskQueue.clampQuota(
                 preferences.getInt(SessionKeys.TASK_VIDEO_COUNT, SessionKeys.DEFAULT_VIDEOS_PER_APP),
                 MIN_VIDEOS, MAX_VIDEOS);
@@ -111,29 +137,42 @@ final class TaskPage {
             public void onStopTrackingTouch(SeekBar seekBar) {
             }
         });
-        card.addView(quotaSeekBar, ui.matchWrap(3));
-        card.addView(ui.text(R.string.task_quota_range, 12, R.color.text_secondary), ui.matchWrap(2));
+        quota.addView(quotaSeekBar, ui.matchWrap(10));
+        quota.addView(ui.text(R.string.task_quota_range, 12, R.color.text_secondary), ui.matchWrap(0));
+        page.addView(quota, ui.matchWrap(12));
 
-        LinearLayout intervalHeader = ui.row();
-        intervalHeader.addView(ui.text(R.string.task_interval_label, 13, R.color.text_secondary), ui.weighted());
-        TextView intervalValue = ui.text(R.string.task_interval_value, 13, R.color.brand_blue);
-        intervalValue.setBackgroundResource(R.drawable.bg_badge);
-        intervalValue.setPadding(ui.dp(9), ui.dp(5), ui.dp(9), ui.dp(5));
-        intervalHeader.addView(intervalValue, ui.wrap());
-        card.addView(intervalHeader, ui.matchWrap(18));
-        card.addView(ui.hint(R.string.task_interval_hint), ui.matchWrap(3));
+        LinearLayout terms = ui.card();
+        terms.addView(ui.sectionTitle(R.string.clean_keywords), ui.matchWrap(0));
+        includeTermsInput = termsInput(R.string.targeting_include_hint, ContentTargeting.KEY_INCLUDE_TERMS);
+        terms.addView(includeTermsInput, ui.matchWrap(10));
+        page.addView(terms, ui.matchWrap(12));
 
-        primaryActionButton = ui.primaryButton(R.string.primary_enable_service);
-        primaryActionButton.setMinHeight(ui.dp(54));
+        LinearLayout interaction = ui.card();
+        LinearLayout info = ui.row();
+        info.addView(ui.sectionTitle(R.string.clean_interaction_strategy), ui.weighted());
+        info.addView(ui.text(R.string.clean_readonly, 13, R.color.text_secondary), ui.wrap());
+        interaction.addView(info, ui.matchWrap(0));
+        Button check = ui.secondaryButton(R.string.clean_check);
+        check.setOnClickListener(v -> host.navigateTo(MainActivity.Page.CHECK));
+        interaction.addView(check, ui.matchWrap(10));
+        page.addView(interaction, ui.matchWrap(12));
+
+        primaryActionButton = ui.secondaryButton(R.string.primary_enable_service);
+        primaryActionButton.setMinHeight(ui.dp(52));
         primaryActionButton.setOnClickListener(v -> host.performPrimaryAction());
-        card.addView(primaryActionButton, ui.matchWrap(14));
-        card.addView(ui.hint(R.string.task_start_hint), ui.matchWrap(7));
-
+        page.addView(primaryActionButton, ui.matchWrap(16));
         Button openFirst = ui.secondaryButton(R.string.action_open_first_platform);
-        openFirst.setMinHeight(ui.dp(46));
+        openFirst.setMinHeight(ui.dp(48));
         openFirst.setOnClickListener(v -> openFirstSelected());
-        card.addView(openFirst, ui.matchWrap(10));
-        return card;
+        page.addView(openFirst, ui.matchWrap(8));
+        Button save = ui.primaryButton(R.string.clean_save);
+        save.setMinHeight(ui.dp(52));
+        save.setOnClickListener(v -> {
+            persistSelection();
+            host.navigateTo(MainActivity.Page.HOME);
+        });
+        page.addView(save, ui.matchWrap(12));
+        return page;
     }
 
     private LinearLayout buildTargetingCard() {
@@ -159,11 +198,6 @@ final class TaskPage {
             refresh();
         });
         card.addView(targetingSwitch, ui.matchWrap(12));
-
-        card.addView(ui.text(R.string.targeting_include_label, 13, R.color.text_secondary), ui.matchWrap(8));
-        includeTermsInput = termsInput(R.string.targeting_include_hint,
-                ContentTargeting.KEY_INCLUDE_TERMS);
-        card.addView(includeTermsInput, ui.matchWrap(3));
 
         card.addView(ui.text(R.string.targeting_exclude_label, 13, R.color.text_secondary), ui.matchWrap(10));
         excludeTermsInput = termsInput(R.string.targeting_exclude_hint,
@@ -218,23 +252,6 @@ final class TaskPage {
         Platform platform = Platform.fromPackage(packageName);
         return platform == null ? context.getString(R.string.platform_unknown)
                 : context.getString(platform.labelRes);
-    }
-
-    private String dialogLabel(Platform platform, boolean installed) {
-        String name = activity.getString(platform.labelRes) + " · "
-                + activity.getString(R.string.review_rule_pending_short);
-        if (!installed) {
-            return activity.getString(R.string.platform_not_installed, name);
-        }
-        try {
-            PackageManager packageManager = activity.getPackageManager();
-            CharSequence actual = packageManager.getApplicationLabel(
-                    packageManager.getApplicationInfo(platform.packageName, 0));
-            return activity.getString(R.string.platform_dialog_row, name, actual,
-                    activity.getString(platform.hintRes));
-        } catch (PackageManager.NameNotFoundException ignored) {
-            return name;
-        }
     }
 
     /** Restores the saved queue order, migrating the 0.2.x single-target key on first run. */
@@ -309,41 +326,6 @@ final class TaskPage {
         host.toast(R.string.toast_selection_cleared, false);
     }
 
-    private void showSelectionDialog() {
-        Platform[] platforms = PreviewPlatformPolicy.researchPlatforms();
-        String[] labels = new String[platforms.length];
-        boolean[] checked = new boolean[platforms.length];
-        boolean[] installed = new boolean[platforms.length];
-        for (int index = 0; index < platforms.length; index++) {
-            installed[index] = isInstalled(activity, platforms[index]);
-            labels[index] = dialogLabel(platforms[index], installed[index]);
-            checked[index] = installed[index] && checkedPackages.contains(platforms[index].packageName);
-        }
-        AlertDialog dialog = new AlertDialog.Builder(activity)
-                .setTitle(R.string.action_select_platforms)
-                .setMultiChoiceItems(labels, checked, (selectionDialog, which, isChecked) -> {
-                    if (!installed[which]) {
-                        ((AlertDialog) selectionDialog).getListView().setItemChecked(which, false);
-                        host.toast(R.string.toast_platform_not_installed, false);
-                    }
-                })
-                .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.action_apply_selection, null)
-                .create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                .setOnClickListener(v -> {
-                    Set<String> next = new LinkedHashSet<>();
-                    for (int index = 0; index < platforms.length; index++) {
-                        if (installed[index] && dialog.getListView().isItemChecked(index)) {
-                            next.add(platforms[index].packageName);
-                        }
-                    }
-                    applySelection(next);
-                    dialog.dismiss();
-                }));
-        dialog.show();
-    }
-
     private void openFirstSelected() {
         List<String> selected = orderedSelectedPackages();
         if (selected.isEmpty()) {
@@ -368,22 +350,20 @@ final class TaskPage {
 
     private void refreshSummary() {
         List<String> selected = orderedSelectedPackages();
-        if (selected.isEmpty()) {
-            targetSelectionButton.setText(R.string.action_select_platforms);
-            targetSummary.setText(R.string.task_summary_empty);
-            return;
+        refreshingChecks = true;
+        Platform[] platforms = PreviewPlatformPolicy.researchPlatforms();
+        for (int i = 0; i < platforms.length; i++) {
+            Platform platform = platforms[i];
+            CheckBox check = platformChecks.get(i);
+            boolean installed = isInstalled(activity, platform);
+            check.setEnabled(installed);
+            check.setChecked(installed && checkedPackages.contains(platform.packageName));
+            check.setText(installed ? activity.getString(platform.labelRes)
+                    : ui.string(R.string.platform_not_installed, activity.getString(platform.labelRes)));
         }
-        StringBuilder order = new StringBuilder();
-        for (String packageName : selected) {
-            if (order.length() > 0) {
-                order.append(" → ");
-            }
-            order.append(platformName(activity, packageName));
-        }
-        targetSelectionButton.setText(ui.string(R.string.task_selected_count, selected.size()));
+        refreshingChecks = false;
         int planned = selected.size() * videosPerApp();
-        String summary = ui.string(R.string.review_plan_summary, selected.size(),
-                planned, order.toString());
+        String summary = ui.string(R.string.clean_plan_summary, selected.size(), planned);
         if (planned > 100) {
             summary += "\n" + ui.string(R.string.review_plan_limit);
         }

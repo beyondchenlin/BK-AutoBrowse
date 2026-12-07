@@ -109,6 +109,15 @@ public final class TaskStatsStore {
         return true;
     }
 
+    static int activeVideoRecords(SharedPreferences preferences) {
+        if (preferences == null || preferences.getLong(KEY_ACTIVE_STARTED_AT, 0L) <= 0L
+                || !preferences.contains(KEY_ACTIVE_VIDEO_BASE)) {
+            return 0;
+        }
+        return Math.max(0, preferences.getInt(KEY_COMPLETED_VIDEO_TASKS, 0)
+                - preferences.getInt(KEY_ACTIVE_VIDEO_BASE, 0));
+    }
+
     public static Snapshot snapshot(SharedPreferences preferences) {
         if (preferences == null) {
             return Snapshot.empty();
