@@ -2,6 +2,7 @@ package com.example.videobrowseassistant;
 
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
@@ -71,6 +72,7 @@ public class MainActivity extends Activity implements PageHost {
     private Boolean lastKnownServiceEnabled;
     private boolean startPendingNotificationPermission;
     private Object backCallback;
+    private AlertDialog shareDialog;
 
     private final SharedPreferences.OnSharedPreferenceChangeListener preferenceListener =
             (sharedPreferences, key) -> {
@@ -113,6 +115,63 @@ public class MainActivity extends Activity implements PageHost {
         normalizeSessionState();
         applyPageVisibility();
         refreshAll();
+        if (savedInstanceState == null) {
+            offerShareImport(getIntent());
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        offerShareImport(intent);
+    }
+
+    private void offerShareImport(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) {
+            return;
+        }
+        // Never replay an external request on rotation or process restoration.
+        setIntent(new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN));
+        if (shareDialog != null) {
+            shareDialog.dismiss();
+            shareDialog = null;
+        }
+        if (!"text/plain".equalsIgnoreCase(intent.getType())) {
+            toast(R.string.share_invalid, true);
+            return;
+        }
+        ShareIntake intake;
+        try {
+            intake = ShareIntake.parse(intent.getCharSequenceExtra(Intent.EXTRA_TEXT));
+        } catch (RuntimeException malformedInput) {
+            toast(R.string.share_invalid, true);
+            return;
+        }
+        if (intake.kind == ShareIntake.Kind.EMPTY || intake.kind == ShareIntake.Kind.TOO_LARGE) {
+            toast(intake.kind == ShareIntake.Kind.TOO_LARGE ? R.string.share_too_large
+                    : R.string.share_invalid, true);
+            return;
+        }
+        String source = intake.hint == null ? getString(R.string.share_source_unknown)
+                : getString(R.string.share_source_hint, getString(intake.hint.labelRes));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.share_import_title)
+                .setMessage(getString(R.string.share_import_message, source, intake.displayText))
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.share_import_confirm, (selected, which) -> {
+                    if (selected != shareDialog || isFinishing()) {
+                        return;
+                    }
+                    navigateTo(Page.INTERACTION);
+                    localResearchPage.importShare(intake);
+                }).create();
+        shareDialog = dialog;
+        dialog.setOnDismissListener(dismissed -> {
+            if (shareDialog == dismissed) {
+                shareDialog = null;
+            }
+        });
+        dialog.show();
     }
 
     @Override
@@ -132,6 +191,9 @@ public class MainActivity extends Activity implements PageHost {
     @Override
     protected void onDestroy() {
         mainHandler.removeCallbacksAndMessages(null);
+        if (shareDialog != null) {
+            shareDialog.dismiss();
+        }
         interactionPage.shutdown();
         unregisterBackCallback();
         preferences.unregisterOnSharedPreferenceChangeListener(preferenceListener);

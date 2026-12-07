@@ -1,0 +1,5 @@
+<resources>
+    <item name="research_notes" type="id"/>
+    <item name="research_confirmed" type="id"/>
+    <item name="research_share_source" type="id"/>
+</resources>

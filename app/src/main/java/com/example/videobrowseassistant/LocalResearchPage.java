@@ -33,6 +33,7 @@ final class LocalResearchPage {
     private final Spinner favorite;
     private final TextView observations;
     private final TextView relevance;
+    private final TextView shareSource;
     private final Button generate;
     private final Button copy;
     private boolean resetting;
@@ -59,10 +60,14 @@ final class LocalResearchPage {
         });
         card.addView(open, ui.matchWrap(8));
         card.addView(ui.hint(R.string.review_rule_pending), ui.matchWrap(7));
+        shareSource = ui.hint(R.string.share_source_none);
+        shareSource.setId(R.id.research_share_source);
+        card.addView(shareSource, ui.matchWrap(7));
 
         card.addView(ui.text(R.string.review_note_label, 13, R.color.text_secondary), ui.matchWrap(14));
         notes = ui.editText(R.string.review_note_hint, false);
         notes.setMinLines(3);
+        notes.setId(R.id.research_notes);
         notes.setSaveEnabled(false);
         card.addView(notes, ui.matchWrap(4));
         card.addView(ui.text(R.string.review_topic_label, 13, R.color.text_secondary), ui.matchWrap(12));
@@ -85,6 +90,7 @@ final class LocalResearchPage {
         confirmed.setTextColor(ui.color(R.color.text_primary));
         confirmed.setMinHeight(ui.dp(48));
         confirmed.setSaveEnabled(false);
+        confirmed.setId(R.id.research_confirmed);
         card.addView(confirmed, ui.matchWrap(12));
 
         String[] states = new String[]{activity.getString(R.string.review_unknown),
@@ -180,9 +186,30 @@ final class LocalResearchPage {
         refresh();
     }
 
+    void importShare(ShareIntake intake) {
+        // Every new item clears the old note, draft and user-confirmed observations.
+        clear();
+        if (intake.hint != null) {
+            for (int i = 0; i < platforms.length; i++) {
+                if (platforms[i] == intake.hint) {
+                    platform.setSelection(i);
+                    break;
+                }
+            }
+        }
+        notes.setText(intake.note);
+        invalidateConfirmation();
+        String source = intake.hint == null ? activity.getString(R.string.share_source_unknown)
+                : activity.getString(R.string.share_source_hint, activity.getString(intake.hint.labelRes));
+        shareSource.setText(activity.getString(R.string.share_imported_source, source,
+                intake.kind == ShareIntake.Kind.LINK_ONLY
+                        ? activity.getString(R.string.share_link_only) : ""));
+    }
+
     void clear() {
         notes.setText("");
         topic.setText("");
+        shareSource.setText(R.string.share_source_none);
         invalidateConfirmation();
     }
 

@@ -321,4 +321,14 @@
     <string name="review_copied">已复制；没有发布评论。</string>
     <string name="review_plan_summary">已选 %1$d 个平台 · 计划条数 %2$d · 顺序：%3$s</string>
     <string name="review_plan_limit">总计划超过100条，请缩小范围。预览版不会执行自动任务。</string>
+    <string name="share_import_title">导入这一条分享内容</string>
+    <string name="share_import_message">%1$s\n\n%2$s\n\n确认后替换当前研究笔记（去除链接，最多360个字符），并清除旧草稿及互动确认。不会打开链接、读取其他页面或发送评论。</string>
+    <string name="share_import_confirm">确认导入</string>
+    <string name="share_invalid">仅接收有效的单条文本分享。</string>
+    <string name="share_too_large">分享文本过长，请先选取与当前内容有关的片段。</string>
+    <string name="share_source_none">来源：手动填写。也可在其他应用的分享菜单中选择本助手。</string>
+    <string name="share_source_unknown">来源待本人核对：没有唯一已知链接域名</string>
+    <string name="share_source_hint">链接域名提示：%1$s（非页面验证）</string>
+    <string name="share_imported_source">已导入文本 · %1$s %2$s</string>
+    <string name="share_link_only">仅收到链接，需补充内容笔记；未读取链接页面。</string>
 </resources>

@@ -321,4 +321,14 @@
     <string name="review_copied">Copied; no comment was published.</string>
     <string name="review_plan_summary">Platforms: %1$d · Planned items: %2$d · Order: %3$s</string>
     <string name="review_plan_limit">Plan exceeds 100 items. Reduce the scope. This preview does not run automatic tasks.</string>
+    <string name="share_import_title">Import one shared item</string>
+    <string name="share_import_message">%1$s\n\n%2$s\n\nImporting replaces the current notes (links removed, at most 360 characters) and clears the previous draft and interaction confirmation. Links are not opened and comments are not posted.</string>
+    <string name="share_import_confirm">Confirm import</string>
+    <string name="share_invalid">Only a valid single plain-text share is accepted.</string>
+    <string name="share_too_large">Shared text is too long. Select a relevant excerpt first.</string>
+    <string name="share_source_none">Source: manual notes. You can also select this assistant from another app\'s share menu.</string>
+    <string name="share_source_unknown">Source needs your review: no unique recognized link host</string>
+    <string name="share_source_hint">Link host hint: %1$s (not page verification)</string>
+    <string name="share_imported_source">Imported text · %1$s %2$s</string>
+    <string name="share_link_only">Link only; add content notes. The linked page was not read.</string>
 </resources>
