@@ -5,8 +5,8 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * The only place that lists supported target apps. The manifest {@code <queries>} block must list
- * the same packages; {@code PlatformTest} fails when the two drift apart.
+ * Known upstream and historical platform identities. The active first-phase scope is defined by
+ * {@link PreviewPlatformPolicy}; the manifest queries and probe filter must match that scope.
  *
  * <p>{@link #label} is a stable Chinese name used in local diagnostics; UI text uses
  * {@link #labelRes} / {@link #hintRes} so it can be localized.</p>

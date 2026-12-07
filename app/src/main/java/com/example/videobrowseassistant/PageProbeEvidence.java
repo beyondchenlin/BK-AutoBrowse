@@ -21,8 +21,8 @@ final class PageProbeEvidence {
                 return "kuaishou";
             case REDNOTE:
                 return "xiaohongshu";
-            case WECHAT_CHANNELS:
-                return "wechat_channels";
+            case BILIBILI:
+                return "bilibili";
             default:
                 return "";
         }
@@ -43,9 +43,9 @@ final class PageProbeEvidence {
                 return new String[]{"video", "chat", "payment", "login", "system_dialog", "live", "unknown"};
             case "xiaohongshu":
                 return new String[]{"video", "chat", "payment", "login", "system_dialog", "non_video", "unknown"};
-            case "wechat_channels":
-                return new String[]{"video", "chat", "group_chat", "payment", "login", "system_dialog",
-                        "moments", "article", "settings", "unknown"};
+            case "bilibili":
+                return new String[]{"video", "chat", "payment", "login", "system_dialog",
+                        "live", "non_video", "article", "settings", "unknown"};
             default:
                 return new String[0];
         }

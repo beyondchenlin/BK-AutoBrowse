@@ -148,6 +148,10 @@ public class MainActivity extends Activity implements PageHost {
             toast(R.string.share_invalid, true);
             return;
         }
+        if (intake.kind == ShareIntake.Kind.DEFERRED_PLATFORM) {
+            toast(R.string.platform_deferred, true);
+            return;
+        }
         if (intake.kind == ShareIntake.Kind.EMPTY || intake.kind == ShareIntake.Kind.TOO_LARGE) {
             toast(intake.kind == ShareIntake.Kind.TOO_LARGE ? R.string.share_too_large
                     : R.string.share_invalid, true);
@@ -628,6 +632,10 @@ public class MainActivity extends Activity implements PageHost {
 
     /** Launches a supported platform's main activity; returns {@code false} when it cannot. */
     static boolean launchPlatform(Context context, String packageName) {
+        if (PreviewPlatformPolicy.readiness(packageName) == PreviewPlatformPolicy.Readiness.UNSUPPORTED) {
+            Toast.makeText(context, R.string.platform_deferred, Toast.LENGTH_SHORT).show();
+            return false;
+        }
         Intent launch = context.getPackageManager().getLaunchIntentForPackage(packageName);
         if (launch == null) {
             Diagnostics.error(context, "无法打开 " + Platform.labelFor(packageName) + "：系统没有提供启动入口。");

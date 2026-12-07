@@ -6,18 +6,11 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- Must match Platform.java; PlatformTest fails when the two lists differ. -->
+    <!-- Active first-phase scope; PlatformTest checks queries and read-only probe filter. -->
     <queries>
         <package android:name="com.ss.android.ugc.aweme" />
         <package android:name="com.smile.gifmaker" />
-        <package android:name="com.kuaishou.nebula" />
-        <package android:name="com.tencent.mm" />
         <package android:name="tv.danmaku.bili" />
-        <package android:name="com.zhiliaoapp.musically" />
-        <package android:name="com.google.android.youtube" />
-        <package android:name="com.instagram.android" />
-        <package android:name="com.kwai.video" />
-        <package android:name="com.twitter.android" />
         <package android:name="com.xingin.xhs" />
     </queries>
 

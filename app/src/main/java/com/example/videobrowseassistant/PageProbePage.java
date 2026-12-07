@@ -233,9 +233,6 @@ final class PageProbePage {
             case "chat":
                 res = R.string.probe_kind_chat;
                 break;
-            case "group_chat":
-                res = R.string.probe_kind_group;
-                break;
             case "payment":
                 res = R.string.probe_kind_payment;
                 break;
@@ -250,9 +247,6 @@ final class PageProbePage {
                 break;
             case "non_video":
                 res = R.string.probe_kind_nonvideo;
-                break;
-            case "moments":
-                res = R.string.probe_kind_moments;
                 break;
             case "article":
                 res = R.string.probe_kind_article;

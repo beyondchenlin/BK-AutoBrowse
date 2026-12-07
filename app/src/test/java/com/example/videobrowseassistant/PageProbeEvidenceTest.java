@@ -20,10 +20,10 @@ public class PageProbeEvidenceTest {
 
     @Test
     public void reviewedRecordMatchesOfflineAuditSchema() throws Exception {
-        PageStructure value = sample(false, false, "com.tencent.mm");
+        PageStructure value = sample(false, false, "tv.danmaku.bili");
         JSONObject record = new JSONArray(PageProbeEvidence.export(value, "video", true)).getJSONObject(0);
         assertEquals(6, record.length());
-        assertEquals("wechat_channels", record.getString("platform"));
+        assertEquals("bilibili", record.getString("platform"));
         assertEquals("user_attested", record.getString("origin"));
         assertTrue(record.getBoolean("reviewed"));
         assertEquals("1.0 (3)", record.getString("version"));
@@ -32,11 +32,21 @@ public class PageProbeEvidenceTest {
     }
 
     @Test
+    public void deferredWechatEvidenceCannotEnterPhaseOne() throws Exception {
+        PageStructure value = sample(false, false, "com.tencent.mm");
+        assertFalse(PageProbeEvidence.exportable(value));
+        assertEquals("", PageProbeEvidence.export(value, "video", true));
+        assertEquals(0, PageProbeEvidence.kinds("com.tencent.mm").length);
+        assertTrue(PageProbeEvidence.export(sample(false, false, "tv.danmaku.bili"),
+                "non_video", true).contains("bilibili"));
+    }
+
+    @Test
     public void syntheticPartialUnknownOrUnreviewedCannotExport() throws Exception {
-        assertEquals("", PageProbeEvidence.export(sample(true, false, "com.tencent.mm"), "video", true));
-        assertEquals("", PageProbeEvidence.export(sample(false, true, "com.tencent.mm"), "video", true));
+        assertEquals("", PageProbeEvidence.export(sample(true, false, "tv.danmaku.bili"), "video", true));
+        assertEquals("", PageProbeEvidence.export(sample(false, true, "tv.danmaku.bili"), "video", true));
         assertEquals("", PageProbeEvidence.export(sample(false, false, "unknown"), "video", true));
-        assertEquals("", PageProbeEvidence.export(sample(false, false, "com.tencent.mm"), "video", false));
-        assertEquals("", PageProbeEvidence.export(sample(false, false, "com.tencent.mm"), "non_video", true));
+        assertEquals("", PageProbeEvidence.export(sample(false, false, "tv.danmaku.bili"), "video", false));
+        assertEquals("", PageProbeEvidence.export(sample(false, false, "tv.danmaku.bili"), "moments", true));
     }
 }

@@ -33,7 +33,21 @@ public class PlatformTest {
         while (matcher.find()) {
             declared.add(matcher.group(1));
         }
-        assertEquals(new TreeSet<>(Platform.packageNames()), declared);
+        Set<String> expected = new TreeSet<>();
+        for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
+            expected.add(platform.packageName);
+        }
+        assertEquals(expected, declared);
+        File config = projectFile("src/main/res/xml/read_only_page_probe_config.xml",
+                "app/src/main/res/xml/read_only_page_probe_config.xml");
+        String probe = new String(Files.readAllBytes(config.toPath()), StandardCharsets.UTF_8);
+        Matcher filter = Pattern.compile("android:packageNames=\"([^\"]+)\"").matcher(probe);
+        assertEquals(true, filter.find());
+        Set<String> filtered = new TreeSet<>();
+        for (String name : filter.group(1).split(",")) {
+            filtered.add(name);
+        }
+        assertEquals(expected, filtered);
     }
 
     @Test

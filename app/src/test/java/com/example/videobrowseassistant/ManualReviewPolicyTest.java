@@ -34,6 +34,13 @@ public class ManualReviewPolicyTest {
     }
 
     @Test
+    public void deferredWechatDraftReviewIsUnavailable() {
+        assertFalse(ManualReviewPolicy.canReview("com.tencent.mm", NOTES, true));
+        assertFalse(ManualReviewPolicy.canCopyDraft("com.tencent.mm", NOTES, true, DRAFT));
+        assertTrue(ManualReviewPolicy.canReview("tv.danmaku.bili", NOTES, true));
+    }
+
+    @Test
     public void draftCopyIsNotAvailableWithoutValidConfirmation() {
         assertTrue(ManualReviewPolicy.canCopyDraft(PLATFORM, NOTES, true, DRAFT));
         assertFalse(ManualReviewPolicy.canCopyDraft(PLATFORM, NOTES, false, DRAFT));

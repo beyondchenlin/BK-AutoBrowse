@@ -28,6 +28,16 @@ public class PageProbeStateTest {
     }
 
     @Test
+    public void deferredWechatCannotArmButBilibiliCan() {
+        PageProbeState state = new PageProbeState();
+        state.connect();
+        assertFalse(state.arm("com.tencent.mm", OWN, 0));
+        assertTrue(state.arm("tv.danmaku.bili", OWN, 0));
+        assertNull(state.take("com.tencent.mm", "AnyClass", 1));
+        assertNotNull(state.take("tv.danmaku.bili", "AnyClass", 2));
+    }
+
+    @Test
     public void oneMatchingEventConsumesRequest() {
         PageProbeState state = new PageProbeState();
         state.connect();

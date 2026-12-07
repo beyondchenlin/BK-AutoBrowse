@@ -21,7 +21,16 @@ public class PreviewPlatformPolicyTest {
             assertFalse(PreviewPlatformPolicy.isAutomaticPageApproved(platform.packageName));
         }
         assertEquals(new HashSet<>(Arrays.asList("com.ss.android.ugc.aweme", "com.smile.gifmaker",
-                "com.xingin.xhs", "com.tencent.mm")), found);
+                "tv.danmaku.bili", "com.xingin.xhs")), found);
+    }
+
+    @Test
+    public void exactPhaseOneOrderAndDeferredWechat() {
+        assertEquals(Arrays.asList(Platform.DOUYIN, Platform.KUAISHOU, Platform.BILIBILI, Platform.REDNOTE),
+                Arrays.asList(PreviewPlatformPolicy.researchPlatforms()));
+        assertEquals(PreviewPlatformPolicy.Readiness.UNSUPPORTED,
+                PreviewPlatformPolicy.readiness("com.tencent.mm"));
+        assertFalse(PreviewPlatformPolicy.isAutomaticPageApproved("com.tencent.mm"));
     }
 
     @Test

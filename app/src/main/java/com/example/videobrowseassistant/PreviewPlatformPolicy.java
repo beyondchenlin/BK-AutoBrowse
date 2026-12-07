@@ -15,7 +15,7 @@ final class PreviewPlatformPolicy {
 
     static Platform[] researchPlatforms() {
         return new Platform[]{Platform.DOUYIN, Platform.KUAISHOU,
-                Platform.REDNOTE, Platform.WECHAT_CHANNELS};
+                Platform.BILIBILI, Platform.REDNOTE};
     }
 
     static Readiness readiness(String packageName) {

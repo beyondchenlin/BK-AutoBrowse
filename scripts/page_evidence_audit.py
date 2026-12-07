@@ -12,13 +12,12 @@ PLATFORMS = {
     "douyin": {"chat", "payment", "login", "system_dialog", "live", "unknown"},
     "kuaishou": {"chat", "payment", "login", "system_dialog", "live", "unknown"},
     "xiaohongshu": {"chat", "payment", "login", "system_dialog", "non_video", "unknown"},
-    "wechat_channels": {
-        "chat", "group_chat", "payment", "login", "system_dialog", "moments",
+    "bilibili": {
+        "chat", "payment", "login", "system_dialog", "live", "non_video",
         "article", "settings", "unknown",
     },
 }
 FIELDS = {"platform", "version", "kind", "fingerprint", "origin", "reviewed"}
-KINDS = {"video"} | set().union(*PLATFORMS.values())
 ORIGINS = {"synthetic", "user_attested"}
 MIN_POSITIVE = 3
 MAX_SAMPLES = 500
@@ -40,7 +39,7 @@ def audit(samples, platform, version):
             raise ValueError("Unknown platform")
         if not isinstance(sample["version"], str) or not 1 <= len(sample["version"]) <= 80:
             raise ValueError("Invalid sample version")
-        if not isinstance(sample["kind"], str) or sample["kind"] not in KINDS:
+        if not isinstance(sample["kind"], str) or sample["kind"] not in ({"video"} | PLATFORMS[sample["platform"]]):
             raise ValueError("Unknown page kind")
         if not isinstance(sample["fingerprint"], str) or not re.fullmatch(
             r"[a-f0-9]{64}", sample["fingerprint"]

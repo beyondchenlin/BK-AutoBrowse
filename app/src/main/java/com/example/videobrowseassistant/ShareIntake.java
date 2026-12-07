@@ -15,7 +15,8 @@ final class ShareIntake {
         TEXT,
         LINK_ONLY,
         EMPTY,
-        TOO_LARGE
+        TOO_LARGE,
+        DEFERRED_PLATFORM
     }
 
     final Kind kind;
@@ -51,6 +52,10 @@ final class ShareIntake {
             hasLink = true;
             Platform next = hostHint(matcher.group());
             if (next != null) {
+                if (PreviewPlatformPolicy.readiness(next.packageName)
+                        == PreviewPlatformPolicy.Readiness.UNSUPPORTED) {
+                    return empty(Kind.DEFERRED_PLATFORM);
+                }
                 if (found != null && found != next) {
                     conflict = true;
                 }
@@ -89,7 +94,14 @@ final class ShareIntake {
                 case "www.xiaohongshu.com":
                 case "xhslink.com":
                     return Platform.REDNOTE;
+                case "bilibili.com":
+                case "www.bilibili.com":
+                case "m.bilibili.com":
+                case "b23.tv":
+                    return Platform.BILIBILI;
                 case "channels.weixin.qq.com":
+                case "weixin.qq.com":
+                case "mp.weixin.qq.com":
                     return Platform.WECHAT_CHANNELS;
                 default:
                     return null;

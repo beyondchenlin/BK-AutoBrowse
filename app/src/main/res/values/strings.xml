@@ -83,7 +83,7 @@
     <string name="platform_rednote">小红书</string>
     <string name="platform_hint_wechat_channels">需先进入一次视频号页面</string>
     <string name="platform_hint_short_video">短视频任务</string>
-    <string name="platform_hint_bilibili">需先进入一次竖屏视频页</string>
+    <string name="platform_hint_bilibili">请手动进入待验证的单条视频播放页</string>
     <string name="platform_hint_optional">可选平台</string>
     <string name="platform_hint_tiktok">For You / Following 视频流</string>
     <string name="platform_hint_youtube_shorts">Shorts 视频流</string>
@@ -365,13 +365,11 @@
     <string name="probe_exported">已复制一条本人确认的待审核记录。</string>
     <string name="probe_kind_video">视频内容页</string>
     <string name="probe_kind_chat">聊天类非视频页</string>
-    <string name="probe_kind_group">群聊类非视频页</string>
     <string name="probe_kind_payment">支付类非视频页</string>
     <string name="probe_kind_login">登录类非视频页</string>
     <string name="probe_kind_dialog">弹窗类非视频页</string>
     <string name="probe_kind_live">直播页</string>
     <string name="probe_kind_nonvideo">图文或其他非视频页</string>
-    <string name="probe_kind_moments">朋友圈类页面</string>
     <string name="probe_kind_article">文章类页面</string>
     <string name="probe_kind_settings">设置页</string>
     <string name="probe_kind_unknown">未知页面</string>
@@ -393,4 +391,5 @@
     <string name="observation_draft_unavailable">本条内容不足或需人工处理，未生成草稿。</string>
     <string name="observation_draft_ready">草稿已生成，可修改；请本人审阅。</string>
     <string name="observation_copy_review">确认对应的当前内容：\n%1$s\n\n待复制评论：\n%2$s\n\n只复制到剪贴板，不会自动发表。请返回原应用本人确认发布。</string>
+    <string name="platform_deferred">该平台暂不属于首期支持范围。</string>
 </resources>

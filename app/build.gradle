@@ -22,8 +22,8 @@ android {
         minSdk 26
         targetSdk 36
         // CI passes -PappVersionCode=<run number>; local builds use the checked-in baseline.
-        versionCode((project.findProperty('appVersionCode') ?: '33') as Integer)
-        versionName '0.2.3-preview'
+        versionCode((project.findProperty('appVersionCode') ?: '34') as Integer)
+        versionName '0.2.4-preview'
     }
 
     signingConfigs {
