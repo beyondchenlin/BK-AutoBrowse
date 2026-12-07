@@ -1,6 +1,6 @@
-# BK 智能浏览助手（0.2.5 开发预览）
+# BK 智能浏览助手（0.2.6 开发预览）
 
-本地工程基于 ClipPilot（视频浏览助手）原生安卓架构。首期平台为抖音、快手、哔哩哔哩、小红书；浏览模块的视频号适配延至后续阶段。0.2.5完成极简原生界面改造、113项安卓单元测试、9项离线证据审查测试及实际界面回归；真实平台规则尚未验收，自动执行关闭。
+本地工程基于 ClipPilot（视频浏览助手）原生安卓架构。首期平台为抖音、快手、哔哩哔哩、小红书；浏览模块的视频号适配延至后续阶段。0.2.6完成中文默认、语言切换及确认有效期修复、118项安卓单元测试、9项离线证据审查测试及隔离模拟器运行回归；真实平台规则尚未验收，自动执行关闭。
 
 - 上游：https://github.com/QianqianTech/ClipPilot
 - 固定源码提交：fbb31fb4ec7951dcc2a7df2a524d3f8795c20fb9
@@ -8,6 +8,7 @@
 - [当前需求基线2.1](docs/prd/PRD-v2.1.md)
 - [2.1范围审查](docs/prd/REVIEW-v2.1.md)
 - [0.2.5界面实施及验收](docs/prd/IMPLEMENTATION-0.2.5-preview.md)
+- [0.2.6中文与交互可靠性验收](docs/prd/IMPLEMENTATION-0.2.6-preview.md)
 - [历次实施与验收报告索引](docs/prd/README.md)
 - [原始上游说明](docs/upstream-clippilot/README.md)
 - [许可状态](LICENSE-STATUS.md)

@@ -61,6 +61,23 @@ public class MainActivity extends Activity implements PageHost {
     private static final int NOTIFICATION_PERMISSION_REQUEST = 41;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private boolean foreground;
+    private final Runnable reviewPulse = new Runnable() {
+        @Override
+        public void run() {
+            if (!foreground) {
+                return;
+            }
+            if (currentPage == Page.CHECK) {
+                pageProbePage.refreshIfChanged();
+            } else if (currentPage == Page.INTERACTION) {
+                localResearchPage.expireReview();
+            } else {
+                return;
+            }
+            mainHandler.postDelayed(this, 1000L);
+        }
+    };
     private SharedPreferences preferences;
     private UiKit ui;
     private Page currentPage = Page.HOME;
@@ -110,6 +127,11 @@ public class MainActivity extends Activity implements PageHost {
     // ---- Lifecycle ---------------------------------------------------------------------------
 
     @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(AppLanguage.wrap(base));
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         preferences = getSharedPreferences(SessionKeys.PREFS, MODE_PRIVATE);
@@ -127,6 +149,7 @@ public class MainActivity extends Activity implements PageHost {
         if (savedInstanceState == null) {
             offerShareImport(getIntent());
         }
+        AppLanguage.migrateLegacySelection(this);
     }
 
     @Override
@@ -190,8 +213,27 @@ public class MainActivity extends Activity implements PageHost {
     @Override
     protected void onResume() {
         super.onResume();
+        foreground = true;
         normalizeSessionState();
         refreshAll();
+        scheduleReviewPulse();
+    }
+
+    @Override
+    protected void onPause() {
+        foreground = false;
+        mainHandler.removeCallbacks(reviewPulse);
+        if (currentPage == Page.INTERACTION && localResearchPage != null) {
+            localResearchPage.revokeReview();
+        }
+        super.onPause();
+    }
+
+    private void scheduleReviewPulse() {
+        mainHandler.removeCallbacks(reviewPulse);
+        if (foreground && (currentPage == Page.CHECK || currentPage == Page.INTERACTION)) {
+            mainHandler.post(reviewPulse);
+        }
     }
 
     @Override
@@ -345,6 +387,7 @@ public class MainActivity extends Activity implements PageHost {
         applyPageVisibility();
         contentScroll.post(() -> contentScroll.scrollTo(0, 0));
         refreshAll();
+        scheduleReviewPulse();
     }
 
     private void applyPageVisibility() {

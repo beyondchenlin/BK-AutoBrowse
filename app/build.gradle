@@ -22,8 +22,8 @@ android {
         minSdk 26
         targetSdk 36
         // CI passes -PappVersionCode=<run number>; local builds use the checked-in baseline.
-        versionCode((project.findProperty('appVersionCode') ?: '35') as Integer)
-        versionName '0.2.5-preview'
+        versionCode((project.findProperty('appVersionCode') ?: '36') as Integer)
+        versionName '0.2.6-preview'
     }
 
     signingConfigs {
@@ -61,6 +61,13 @@ android {
         unitTests {
             // Robolectric reads merged resources and the manifest.
             includeAndroidResources = true
+        }
+    }
+
+    // Both supported languages are bundled for offline language switching.
+    bundle {
+        language {
+            enableSplit = false
         }
     }
 

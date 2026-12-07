@@ -57,6 +57,16 @@ final class RuntimePage {
             SessionCommands.dispatch(SessionCommands.Command.KEEP_SCREEN_CHANGED);
         });
         card.addView(keepScreenSwitch, ui.matchWrap(12));
+
+        LinearLayout languageRow = ui.row();
+        languageRow.addView(ui.text(R.string.settings_language, 15, R.color.text_primary), ui.weighted(8));
+        int currentLanguage = AppLanguage.ENGLISH.equals(AppLanguage.current(activity))
+                ? R.string.language_english : R.string.language_simplified_chinese;
+        Button language = ui.secondaryButton(currentLanguage);
+        language.setMinHeight(ui.dp(48));
+        language.setOnClickListener(v -> chooseLanguage());
+        languageRow.addView(language, ui.wrap());
+        card.addView(languageRow, ui.matchWrap(12));
         card.addView(ui.text(R.string.runtime_notifications_label, 15, R.color.text_primary), ui.matchWrap(16));
         notificationState = ui.hint(R.string.status_checking);
         card.addView(notificationState, ui.matchWrap(4));
@@ -86,6 +96,17 @@ final class RuntimePage {
         });
         card.addView(stop, ui.matchWrap(18));
         return card;
+    }
+
+    private void chooseLanguage() {
+        String[] languages = {activity.getString(R.string.language_simplified_chinese),
+                activity.getString(R.string.language_english)};
+        int selected = AppLanguage.ENGLISH.equals(AppLanguage.current(activity)) ? 1 : 0;
+        new AlertDialog.Builder(activity).setTitle(R.string.settings_language)
+                .setSingleChoiceItems(languages, selected, (dialog, which) -> {
+                    dialog.dismiss();
+                    AppLanguage.select(activity, which == 1 ? AppLanguage.ENGLISH : AppLanguage.CHINESE);
+                }).setNegativeButton(R.string.action_cancel, null).show();
     }
 
     private LinearLayout buildDiagnosticsCard() {

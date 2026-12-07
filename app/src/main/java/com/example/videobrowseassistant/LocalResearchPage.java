@@ -37,6 +37,9 @@ final class LocalResearchPage {
     private final Button copy;
     private boolean resetting;
     private long reviewRevision;
+    private long confirmationDeadline;
+    private AlertDialog copyReviewDialog;
+    private static final long REVIEW_MS = 10 * 60_000L;
 
     LocalResearchPage(Activity activity, PageHost host) {
         this.activity = activity;
@@ -151,6 +154,7 @@ final class LocalResearchPage {
         }));
         confirmed.setOnCheckedChangeListener((button, checked) -> {
             reviewRevision++;
+            confirmationDeadline = checked ? SystemClock.elapsedRealtime() + REVIEW_MS : 0L;
             if (!checked && !resetting) {
                 invalidateConfirmation();
             }
@@ -196,6 +200,11 @@ final class LocalResearchPage {
         }
         resetting = true;
         reviewRevision++;
+        confirmationDeadline = 0L;
+        if (copyReviewDialog != null) {
+            copyReviewDialog.dismiss();
+            copyReviewDialog = null;
+        }
         confirmed.setChecked(false);
         like.setSelection(0);
         favorite.setSelection(0);
@@ -232,12 +241,30 @@ final class LocalResearchPage {
         invalidateConfirmation();
     }
 
+    private boolean hasFreshConfirmation() {
+        return confirmed.isChecked() && confirmationDeadline > SystemClock.elapsedRealtime();
+    }
+
+    void revokeReview() {
+        invalidateConfirmation();
+    }
+
+    void expireReview() {
+        if (confirmed.isChecked() && !hasFreshConfirmation()) {
+            invalidateConfirmation();
+        }
+    }
+
     private void refresh() {
         if (resetting) {
             return;
         }
+        if (confirmed.isChecked() && !hasFreshConfirmation()) {
+            invalidateConfirmation();
+            return;
+        }
         boolean ready = ManualReviewPolicy.canReview(selectedPlatform(),
-                notes.getText().toString(), confirmed.isChecked());
+                notes.getText().toString(), hasFreshConfirmation());
         like.setEnabled(ready);
         favorite.setEnabled(ready);
         ManualReviewPolicy.Observation l = ManualReviewPolicy.reportedStatus(ready,
@@ -248,7 +275,7 @@ final class LocalResearchPage {
                 label(l), label(f)));
         ui.setEnabledLook(generate, ready);
         ui.setEnabledLook(copy, ManualReviewPolicy.canCopyDraft(selectedPlatform(),
-                notes.getText().toString(), confirmed.isChecked(), draft.getText().toString()));
+                notes.getText().toString(), hasFreshConfirmation(), draft.getText().toString()));
     }
 
     private String label(ManualReviewPolicy.Observation observation) {
@@ -264,7 +291,7 @@ final class LocalResearchPage {
 
     private void chooseDraft() {
         if (!ManualReviewPolicy.canReview(selectedPlatform(),
-                notes.getText().toString(), confirmed.isChecked())) {
+                notes.getText().toString(), hasFreshConfirmation())) {
             host.toast(R.string.review_confirm_first, true);
             return;
         }
@@ -280,20 +307,20 @@ final class LocalResearchPage {
     private void reviewCopy() {
         String text = draft.getText().toString();
         if (!ManualReviewPolicy.canCopyDraft(selectedPlatform(),
-                notes.getText().toString(), confirmed.isChecked(), text)) {
+                notes.getText().toString(), hasFreshConfirmation(), text)) {
             host.toast(R.string.review_copy_rejected, true);
             return;
         }
         CurrentContentDraft.Approval approval = new CurrentContentDraft.Approval(selectedPlatform(),
                 notes.getText().toString(), text, reviewRevision, SystemClock.elapsedRealtime());
-        new AlertDialog.Builder(activity).setTitle(R.string.review_copy_title)
+        AlertDialog dialog = new AlertDialog.Builder(activity).setTitle(R.string.review_copy_title)
                 .setMessage(activity.getString(R.string.observation_copy_review,
                         InteractionSession.normalize(notes.getText().toString(),
                                 InteractionSession.MAX_CONTEXT_CHARS), text))
                 .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.review_copy, (dialog, which) -> {
+                .setPositiveButton(R.string.review_copy, (selected, which) -> {
                     if (!approval.consume(selectedPlatform(), notes.getText().toString(),
-                            draft.getText().toString(), reviewRevision, confirmed.isChecked(),
+                            draft.getText().toString(), reviewRevision, hasFreshConfirmation(),
                             SystemClock.elapsedRealtime())) {
                         host.toast(R.string.review_copy_rejected, true);
                         return;
@@ -307,6 +334,13 @@ final class LocalResearchPage {
                     } else {
                         host.toast(R.string.toast_clipboard_unavailable, true);
                     }
-                }).show();
+                }).create();
+        copyReviewDialog = dialog;
+        dialog.setOnDismissListener(dismissed -> {
+            if (copyReviewDialog == dismissed) {
+                copyReviewDialog = null;
+            }
+        });
+        dialog.show();
     }
 }

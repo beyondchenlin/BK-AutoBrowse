@@ -29,6 +29,9 @@ final class PageProbePage {
     private final TextView likeValue;
     private final TextView favoriteValue;
     private boolean expanded;
+    private Boolean shownConnected;
+    private PageProbeState.Status shownStatus;
+    private PageStructure shownResult;
     private final TextView serviceState;
     private final TextView captureState;
     private final TextView detail;
@@ -51,6 +54,7 @@ final class PageProbePage {
         serviceState.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
         action.addView(serviceState, ui.matchWrap(0));
         captureState = ui.text(R.string.probe_idle, 19, R.color.text_primary);
+        captureState.setId(R.id.probe_capture_state);
         captureState.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         captureState.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
         action.addView(captureState, ui.matchWrap(12));
@@ -74,6 +78,7 @@ final class PageProbePage {
         LinearLayout result = ui.card();
         pageValue = addResult(result, R.string.clean_page);
         likeValue = addResult(result, R.string.clean_like);
+        likeValue.setId(R.id.probe_like_result);
         favoriteValue = addResult(result, R.string.clean_favorite);
         result.addView(ui.hint(R.string.clean_snapshot_note), ui.matchWrap(8));
         card.addView(result, ui.matchWrap(12));
@@ -168,6 +173,17 @@ final class PageProbePage {
                 }).show();
     }
 
+    void refreshIfChanged() {
+        long now = SystemClock.elapsedRealtime();
+        boolean connected = state.isConnected();
+        PageProbeState.Status status = state.status(now);
+        PageStructure result = state.result(now);
+        if (shownConnected == null || shownConnected != connected
+                || shownStatus != status || shownResult != result) {
+            refresh();
+        }
+    }
+
     void refresh() {
         long now = SystemClock.elapsedRealtime();
         boolean connected = state.isConnected();
@@ -192,6 +208,9 @@ final class PageProbePage {
                 break;
         }
         PageStructure result = state.result(now);
+        shownConnected = connected;
+        shownStatus = status;
+        shownResult = result;
         detail.setText(result == null ? "" : describe(result));
         UiKit.setVisible(detail, result != null);
         PublicPageObservation observation = result == null ? PublicPageObservation.unknown() : result.observation;

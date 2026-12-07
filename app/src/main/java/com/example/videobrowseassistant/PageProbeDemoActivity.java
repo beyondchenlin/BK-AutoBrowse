@@ -1,6 +1,7 @@
 package com.example.videobrowseassistant;
 
 import android.app.Activity;
+import android.content.Context;
 import android.os.Bundle;
 import android.widget.Button;
 import android.widget.EditText;
@@ -9,6 +10,11 @@ import android.widget.TextView;
 
 /** Own-app synthetic page, deliberately not a real platform adapter. */
 public final class PageProbeDemoActivity extends Activity {
+    @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(AppLanguage.wrap(base));
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);

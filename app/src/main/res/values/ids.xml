@@ -5,4 +5,6 @@
     <item name="research_draft" type="id"/>
     <item name="research_generate" type="id"/>
     <item name="research_copy" type="id"/>
+    <item name="probe_capture_state" type="id" />
+    <item name="probe_like_result" type="id" />
 </resources>

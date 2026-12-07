@@ -3,6 +3,10 @@ package com.example.videobrowseassistant;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.KeyguardManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -18,6 +22,15 @@ import java.util.List;
 /** A one-shot diagnostics service. It never dispatches gestures or invokes node actions. */
 public final class ReadOnlyPageProbeService extends AccessibilityService {
     static final PageProbeState STATE = new PageProbeState();
+    private boolean screenReceiverRegistered;
+    private final BroadcastReceiver screenOffReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                STATE.clear();
+            }
+        }
+    };
 
     @Override
     protected void onServiceConnected() {
@@ -35,7 +48,36 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
         info.packageNames = packages.toArray(new String[0]);
         info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
         setServiceInfo(info);
-        STATE.connect();
+        if (ensureScreenReceiver()) {
+            STATE.connect();
+        } else {
+            STATE.disconnect();
+        }
+    }
+
+    private boolean ensureScreenReceiver() {
+        if (screenReceiverRegistered) {
+            return true;
+        }
+        IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenOffReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(screenOffReceiver, filter);
+            }
+            screenReceiverRegistered = true;
+            return true;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    private void releaseScreenReceiver() {
+        if (screenReceiverRegistered) {
+            unregisterReceiver(screenOffReceiver);
+            screenReceiverRegistered = false;
+        }
     }
 
     @Override
@@ -90,6 +132,9 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
             // or arbitrary page/body text. No raw action strings are retained or exported.
             if (builder.mayReadActionDescriptions()) {
                 inspectActionDescriptions(root, 0, request.target, builder, new int[]{0});
+            }
+            if (!power.isInteractive() || keyguard.isKeyguardLocked()) {
+                return null;
             }
             return builder.build(request.target, versionOf(request.target), request.synthetic);
         } finally {
@@ -199,14 +244,16 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
     }
 
     @Override
-    public boolean onUnbind(android.content.Intent intent) {
+    public boolean onUnbind(Intent intent) {
         STATE.disconnect();
+        releaseScreenReceiver();
         return super.onUnbind(intent);
     }
 
     @Override
     public void onDestroy() {
         STATE.disconnect();
+        releaseScreenReceiver();
         super.onDestroy();
     }
 }
