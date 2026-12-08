@@ -163,3 +163,12 @@
 - 64G 开发电脑的 ADB（安卓调试桥）设备列表只有 emulator-5580 在线模拟器和 emulator-5570 离线模拟器；没有可用的实体手机设备。
 - 32G 开发电脑未发现可用 ADB 命令或常见安卓 SDK 工具路径，USB 设备枚举未识别到明确安卓/ADB 设备。
 - 因此第7项实体手机验收被真实设备连接条件阻断；没有用模拟器冒充真机，也没有宣称真实四平台通过。
+
+### 本地提交、标签与模拟器安装确认
+
+- 功能提交：df5c7de（feat: complete 0.2.21 internal browsing foundation）。
+- 文档门禁提交：65cfcb4（docs: record publication and real-device release gates）。
+- 本地标签：v0.2.21-dev.1，指向65cfcb4；仅本地存在，未推送。
+- 最终工作区干净；dev 分支相对 origin/dev 领先15个提交。
+- 新构建已覆盖安装到 emulator-5580，系统报告 versionCode=51、versionName=0.2.21-dev-debug，应用进程启动成功。
+- AutoSwipeAccessibilityService 仍为 enabled=false；本次安装启动没有启用真实平台自动执行。
