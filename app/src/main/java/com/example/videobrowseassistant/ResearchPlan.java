@@ -51,11 +51,17 @@ final class ResearchPlan {
     }
 
     boolean save(SharedPreferences preferences, String terms) {
+        return save(preferences, terms, preferences.getString(ContentTargeting.KEY_EXCLUDE_TERMS, ""));
+    }
+
+    boolean save(SharedPreferences preferences, String terms, String excludeTerms) {
         if (!withinBudget()) {
             return false;
         }
         return preferences.edit().putString(KEY, encode())
-                .putString(ContentTargeting.KEY_INCLUDE_TERMS, ContentTargeting.sanitizeTerms(terms)).commit();
+                .putString(ContentTargeting.KEY_INCLUDE_TERMS, ContentTargeting.sanitizeTerms(terms))
+                .putString(ContentTargeting.KEY_EXCLUDE_TERMS, ContentTargeting.sanitizeTerms(excludeTerms))
+                .commit();
     }
 
     List<String> order() {

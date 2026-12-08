@@ -31,6 +31,40 @@ public class SessionStoreTest {
     }
 
     @Test
+    public void attemptedGestureBudgetIsPersistentAndBoundToTheActiveSession() {
+        InMemoryPreferences preferences = new InMemoryPreferences();
+        assertFalse(SessionStore.reserveGestureAttempt(preferences, 1_000L));
+        SessionStore.start(preferences, Arrays.asList(DOUYIN, BILI), 2, 1_000L,
+                ContentTargeting.Config.disabled(), "");
+        assertFalse(SessionStore.reserveGestureAttempt(preferences, 2_000L));
+        for (int i = 0; i < SessionKeys.MAX_GESTURE_ATTEMPTS; i++) {
+            assertTrue(SessionStore.reserveGestureAttempt(preferences, 1_000L));
+        }
+        assertFalse(SessionStore.reserveGestureAttempt(preferences, 1_000L));
+        assertEquals(SessionKeys.MAX_GESTURE_ATTEMPTS,
+                preferences.getInt(SessionKeys.SESSION_GESTURE_ATTEMPTS, -1));
+        SessionStore.stop(preferences, "结束", false, 2_000L);
+        assertFalse(preferences.contains(SessionKeys.SESSION_GESTURE_ATTEMPTS));
+        SessionStore.start(preferences, Arrays.asList(DOUYIN), 2, 3_000L,
+                ContentTargeting.Config.disabled(), "");
+        assertFalse(SessionStore.reserveGestureAttempt(preferences, 1_000L));
+        assertTrue(SessionStore.reserveGestureAttempt(preferences, 3_000L));
+    }
+
+    @Test
+    public void corruptOrMissingAttemptCounterDoesNotAuthorizeGesture() {
+        InMemoryPreferences preferences = new InMemoryPreferences();
+        SessionStore.start(preferences, Arrays.asList(DOUYIN), 2, 1_000L,
+                ContentTargeting.Config.disabled(), "");
+        preferences.edit().putString(SessionKeys.SESSION_GESTURE_ATTEMPTS, "bad").apply();
+        assertFalse(SessionStore.reserveGestureAttempt(preferences, 1_000L));
+        preferences.edit().remove(SessionKeys.SESSION_GESTURE_ATTEMPTS).apply();
+        assertFalse(SessionStore.reserveGestureAttempt(preferences, 1_000L));
+        preferences.edit().putInt(SessionKeys.SESSION_GESTURE_ATTEMPTS, -1).apply();
+        assertFalse(SessionStore.reserveGestureAttempt(preferences, 1_000L));
+    }
+
+    @Test
     public void stopClearsEverySessionKeyAndRecordsTheBatchOnce() {
         InMemoryPreferences preferences = new InMemoryPreferences();
         SessionStore.start(preferences, Arrays.asList(DOUYIN), 3, 1_000L,

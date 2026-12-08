@@ -1,5 +1,6 @@
 package com.example.videobrowseassistant;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
@@ -16,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** "任务配置" page: platform queue, per-platform quota, content targeting and the start button. */
+@SuppressLint("UseSwitchCompatOrMaterialCode")
 final class TaskPage {
     private static final int MIN_VIDEOS = SessionTaskQueue.MIN_TASK_QUOTA;
     private static final int MAX_VIDEOS = SessionTaskQueue.MAX_TASK_QUOTA;
@@ -55,8 +57,8 @@ final class TaskPage {
         this.preferences = host.preferences();
         savedPlan = ResearchPlan.load(preferences);
         draftPlan = savedPlan;
-        settingsCard = buildSettingsCard();
         targetingCard = buildTargetingCard();
+        settingsCard = buildSettingsCard();
     }
 
     // ---- Views -------------------------------------------------------------------------------
@@ -128,6 +130,7 @@ final class TaskPage {
         includeTermsInput.addTextChangedListener(UiKit.afterChange(value -> refreshSummary()));
         terms.addView(includeTermsInput, ui.matchWrap(10));
         page.addView(terms, ui.matchWrap(12));
+        page.addView(targetingCard, ui.matchWrap(12));
 
         LinearLayout interaction = ui.card();
         LinearLayout info = ui.row();
@@ -140,6 +143,7 @@ final class TaskPage {
         page.addView(interaction, ui.matchWrap(12));
 
         primaryActionButton = ui.secondaryButton(R.string.primary_enable_service);
+        primaryActionButton.setId(R.id.plan_start);
         primaryActionButton.setMinHeight(ui.dp(52));
         primaryActionButton.setOnClickListener(v -> host.performPrimaryAction());
         page.addView(primaryActionButton, ui.matchWrap(16));
@@ -166,6 +170,7 @@ final class TaskPage {
 
         targetingSwitch = ui.toggle(R.string.targeting_switch,
                 preferences.getBoolean(ContentTargeting.KEY_ENABLED, false));
+        targetingSwitch.setId(R.id.plan_targeting_switch);
         targetingSwitch.setOnCheckedChangeListener((button, isChecked) -> {
             if (restoringTargetingControls) {
                 return;
@@ -184,23 +189,15 @@ final class TaskPage {
         card.addView(targetingSwitch, ui.matchWrap(12));
 
         card.addView(ui.text(R.string.targeting_exclude_label, 13, R.color.text_secondary), ui.matchWrap(10));
-        excludeTermsInput = termsInput(R.string.targeting_exclude_hint,
-                ContentTargeting.KEY_EXCLUDE_TERMS);
+        excludeTermsInput = ui.editText(R.string.targeting_exclude_hint, true);
+        excludeTermsInput.setId(R.id.plan_exclude_terms);
+        excludeTermsInput.setText(preferences.getString(ContentTargeting.KEY_EXCLUDE_TERMS, ""));
+        excludeTermsInput.addTextChangedListener(UiKit.afterChange(value -> refreshSummary()));
         card.addView(excludeTermsInput, ui.matchWrap(3));
 
         targetingState = ui.badge(R.string.content_targeting_disabled, 12);
         card.addView(targetingState, ui.matchWrap(12));
         return card;
-    }
-
-    private EditText termsInput(int hintRes, String preferenceKey) {
-        EditText input = ui.editText(hintRes, true);
-        input.setText(preferences.getString(preferenceKey, ""));
-        input.addTextChangedListener(UiKit.afterChange(value -> {
-            preferences.edit().putString(preferenceKey, ContentTargeting.sanitizeTerms(value)).apply();
-            refresh();
-        }));
-        return input;
     }
 
     private void setTargetingSwitch(boolean checked) {
@@ -250,9 +247,13 @@ final class TaskPage {
         return savedPlan.quota(name);
     }
 
-    /** The dormant legacy runtime cannot consume a non-uniform local plan. */
+    ResearchPlan savedPlan() {
+        return savedPlan;
+    }
+
+    /** Every selected platform must be available; do not silently drop one. */
     List<String> orderedSelectedPackages() {
-        if (!savedPlan.withinBudget() || savedPlan.uniformQuota() == 0) {
+        if (!savedPlan.withinBudget()) {
             return new ArrayList<>();
         }
         List<String> installed = new ArrayList<>();
@@ -266,15 +267,20 @@ final class TaskPage {
         return installed;
     }
 
-    int videosPerApp() {
-        int uniform = savedPlan.uniformQuota();
-        return uniform > 0 ? uniform : SessionKeys.DEFAULT_VIDEOS_PER_APP;
+    private int plannedMaxQuota() {
+        int max = 0;
+        for (String name : savedPlan.order()) {
+            max = Math.max(max, savedPlan.quota(name));
+        }
+        return max > 0 ? max : SessionKeys.DEFAULT_VIDEOS_PER_APP;
     }
 
-    private boolean dirty() {
+    boolean hasUnsavedChanges() {
         return !savedPlan.encode().equals(draftPlan.encode()) || !ContentTargeting.sanitizeTerms(
                 includeTermsInput.getText().toString()).equals(
-                preferences.getString(ContentTargeting.KEY_INCLUDE_TERMS, ""));
+                preferences.getString(ContentTargeting.KEY_INCLUDE_TERMS, ""))
+                || !ContentTargeting.sanitizeTerms(excludeTermsInput.getText().toString()).equals(
+                preferences.getString(ContentTargeting.KEY_EXCLUDE_TERMS, ""));
     }
 
     private void selectAll() {
@@ -326,7 +332,8 @@ final class TaskPage {
     }
 
     private void saveDraft() {
-        if (!draftPlan.save(preferences, includeTermsInput.getText().toString())) {
+        if (!draftPlan.save(preferences, includeTermsInput.getText().toString(),
+                excludeTermsInput.getText().toString())) {
             host.toast(draftPlan.withinBudget() ? R.string.plan_save_failed : R.string.review_plan_limit, true);
             return;
         }
@@ -338,6 +345,7 @@ final class TaskPage {
     private void discardDraft() {
         draftPlan = savedPlan;
         includeTermsInput.setText(preferences.getString(ContentTargeting.KEY_INCLUDE_TERMS, ""));
+        excludeTermsInput.setText(preferences.getString(ContentTargeting.KEY_EXCLUDE_TERMS, ""));
         refresh();
     }
 
@@ -385,12 +393,13 @@ final class TaskPage {
         String summary = ui.string(R.string.clean_plan_summary, selected.size(), draftPlan.total());
         if (!draftPlan.withinBudget()) {
             summary += "\n" + ui.string(R.string.review_plan_limit);
-        } else if (dirty()) {
+        } else if (hasUnsavedChanges()) {
             summary += " · " + ui.string(R.string.plan_unsaved);
         }
         targetSummary.setText(summary);
         ui.setEnabledLook(saveButton, draftPlan.withinBudget());
-        UiKit.setVisible(discardButton, dirty());
+        UiKit.setVisible(discardButton, hasUnsavedChanges());
+        refreshPrimaryAction();
     }
 
     private void refreshTargeting() {
@@ -406,11 +415,11 @@ final class TaskPage {
             targetingState.setText(R.string.content_targeting_missing_terms);
         } else if (!sessionTargeting) {
             targetingState.setText(ui.string(R.string.content_targeting_ready,
-                    ContentTargeting.maxScansForQuota(videosPerApp())));
+                    ContentTargeting.maxScansForQuota(plannedMaxQuota())));
         } else {
             int scans = Math.max(0, preferences.getInt(ContentTargeting.KEY_ACTIVE_SCANS, 0));
             int maximum = Math.max(1, preferences.getInt(ContentTargeting.KEY_SESSION_MAX_SCANS,
-                    ContentTargeting.maxScansForQuota(videosPerApp())));
+                    ContentTargeting.maxScansForQuota(plannedMaxQuota())));
             String decision = preferences.getString(ContentTargeting.KEY_LAST_DECISION, "");
             String reason = preferences.getString(ContentTargeting.KEY_LAST_REASON, "");
             String suffix = decision.isEmpty()
@@ -422,11 +431,22 @@ final class TaskPage {
     private void refreshPrimaryAction() {
         ContentTargeting.Config targeting = ContentTargeting.savedConfig(preferences);
         int selectedCount = orderedSelectedPackages().size();
-        if (!SessionStore.isRunning(preferences)
-                && !PreviewPlatformPolicy.isAutomaticTaskApproved(orderedSelectedPackages())) {
-            ui.setEnabledLook(primaryActionButton, false);
-            primaryActionButton.setText(R.string.preview_automatic_pending);
-            return;
+        if (!SessionStore.isRunning(preferences)) {
+            int blocked = 0;
+            if (hasUnsavedChanges()) {
+                blocked = R.string.plan_save_before_start;
+            } else if (savedPlan.order().isEmpty()) {
+                blocked = R.string.primary_select_platforms;
+            } else if (selectedCount == 0) {
+                blocked = R.string.plan_missing_platform;
+            } else if (!PreviewPlatformPolicy.isAutomaticTaskApproved(orderedSelectedPackages())) {
+                blocked = R.string.preview_automatic_pending;
+            }
+            if (blocked != 0) {
+                ui.setEnabledLook(primaryActionButton, false);
+                primaryActionButton.setText(blocked);
+                return;
+            }
         }
         PrimaryAction action = PrimaryAction.resolve(SessionStore.isRunning(preferences),
                 host.isAccessibilityServiceEnabled(), selectedCount,

@@ -3,15 +3,19 @@ package com.example.videobrowseassistant;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
+import android.app.KeyguardManager;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Path;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
-import android.util.DisplayMetrics;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 
@@ -31,6 +35,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         implements SessionCommands.Handler, CommentWorkflow.Listener {
     private static final long APP_SWITCH_TIMEOUT_MS = 15L * 1000L;
     private static final long CONTENT_ANALYSIS_DELAY_MS = 750L;
+    private static final long TRANSITION_CHECK_MS = 500L;
+    private static final int MAX_TRANSITION_CHECKS = 5;
     private static final int IDLE_EVENT_TYPES = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
     private static final int RUNNING_EVENT_TYPES = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
             | AccessibilityEvent.TYPE_WINDOWS_CHANGED
@@ -49,10 +55,28 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private boolean swipeScheduled;
     private boolean contentAnalysisScheduled;
     private boolean gestureInFlight;
+    private long actionEpoch;
     private boolean firstGestureRecorded;
     private boolean gestureCancellationRecorded;
     private boolean gestureDispatchFailureRecorded;
     private int swipeCount;
+    private boolean screenReceiverRegistered;
+    private String analyzedContentId = "";
+    private boolean pageRecoveryPending;
+    private int commentPanelBackAttempts;
+    private int commentPanelWaitChecks;
+    private int pageWaitChecks;
+    private long lastPageInspectionAt;
+    private PageStateClassifier.Result lastPageInspection;
+
+    private final BroadcastReceiver screenOffReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction()) && SessionStore.isRunning(preferences)) {
+                stopSession(getString(R.string.summary_screen_locked), false, true);
+            }
+        }
+    };
 
     private final Runnable swipeRunnable = () -> {
         swipeScheduled = false;
@@ -97,11 +121,42 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         teardownLocalState();
         Diagnostics.info(this, "无障碍服务重新连接；旧会话已结束。");
         notifications.publish(preferences, getString(R.string.notification_connected_idle));
-        SessionCommands.register(this);
+        if (registerScreenReceiver()) {
+            SessionCommands.register(this);
+        } else {
+            Diagnostics.error(this, "无法监听锁屏事件；未连接执行通道。");
+            disableSelf();
+        }
+    }
+
+    private boolean registerScreenReceiver() {
+        if (screenReceiverRegistered) {
+            return true;
+        }
+        IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenOffReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(screenOffReceiver, filter);
+            }
+            screenReceiverRegistered = true;
+            return true;
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    private boolean screenReady() {
+        PowerManager power = getSystemService(PowerManager.class);
+        KeyguardManager keyguard = getSystemService(KeyguardManager.class);
+        return screenReceiverRegistered && power != null && power.isInteractive()
+                && keyguard != null && !keyguard.isKeyguardLocked();
     }
 
     @Override
     public void onInterrupt() {
+        ensureInitialized();
         Diagnostics.error(this, "无障碍服务被系统中断。");
         stopSession(getString(R.string.summary_interrupted), false, true);
     }
@@ -109,6 +164,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     @Override
     public void onDestroy() {
         SessionCommands.unregister(this);
+        if (screenReceiverRegistered) {
+            unregisterReceiver(screenOffReceiver);
+            screenReceiverRegistered = false;
+        }
         handler.removeCallbacksAndMessages(null);
         if (preferences != null) {
             SessionStore.stop(preferences, getString(R.string.summary_service_disconnected),
@@ -144,16 +203,28 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 notifications.publish(preferences, summary.isEmpty()
                         ? getString(R.string.summary_stopped) : summary);
                 break;
+            case PAUSE_BROWSING:
             case PAUSE_AND_CAPTURE:
+                if (gestureInFlight) {
+                    stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
+                    break;
+                }
                 if (runner != null) {
+                    analyzedContentId = "";
                     cancelPendingSwipe();
                     cancelContentAnalysis();
                     cancelAppSwitchTimeout();
-                    commentWorkflow.processPending(runner.targetPackage());
-                    notifications.publish(preferences, progressMessage(R.string.phase_comment_paused));
+                    if (command == SessionCommands.Command.PAUSE_AND_CAPTURE) {
+                        commentWorkflow.processPending(runner.targetPackage());
+                    }
+                    notifications.publish(preferences, progressMessage(R.string.summary_browsing_paused));
                 }
                 break;
             case RESUME_BROWSING:
+                actionEpoch++;
+                analyzedContentId = "";
+                lastPageInspection = null;
+                lastPageInspectionAt = 0L;
                 if (runner != null) {
                     cancelPendingSwipe();
                     runner.resetVideoDecision();
@@ -191,10 +262,13 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     /**
-     * Builds the runner from the persisted snapshot. Also used as a fallback when a start command
-     * was missed (for example because the service was reconnecting at that moment).
+     * Builds the runner only after an explicit user-started session command.
      */
     private boolean startFromPreferences(boolean reconnect) {
+        if (!screenReady()) {
+            stopSession(getString(R.string.summary_screen_locked), false, true);
+            return false;
+        }
         SessionRunner restored = SessionRunner.restore(preferences);
         if (restored == null) {
             stopSession(getString(R.string.summary_invalid_queue), false, true);
@@ -211,6 +285,14 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return false;
         }
         cancelAllTimers();
+        actionEpoch++;
+        analyzedContentId = "";
+        pageRecoveryPending = false;
+        commentPanelBackAttempts = 0;
+        commentPanelWaitChecks = 0;
+        pageWaitChecks = 0;
+        lastPageInspection = null;
+        lastPageInspectionAt = 0L;
         runner = restored;
         swipeCount = 0;
         targetInForeground = false;
@@ -247,9 +329,15 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return;
         }
         if (runner == null || SessionStore.startedAt(preferences) != runner.startedAt()) {
-            if (!startFromPreferences(false)) {
-                return;
-            }
+            stopSession(getString(R.string.summary_service_disconnected), false, true);
+            return;
+        }
+        if (!screenReady()) {
+            stopSession(getString(R.string.summary_screen_locked), false, true);
+            return;
+        }
+        if (event == null) {
+            return;
         }
         if (runner.remainingMs(System.currentTimeMillis()) <= 0L) {
             stopSession(getString(R.string.summary_expired), false, true);
@@ -259,6 +347,11 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         String currentPackage = event.getPackageName() == null ? "" : event.getPackageName().toString();
         String targetPackage = runner.targetPackage();
         if (targetPackage.equals(currentPackage)) {
+            if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    || event.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+                lastPageInspection = null;
+                lastPageInspectionAt = 0L;
+            }
             onTargetEvent();
         } else if (isForegroundTransitionEvent(event.getEventType())) {
             // A window transition from another package normally means that the user left the
@@ -274,6 +367,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     private void onTargetEvent() {
+        if (pageRecoveryPending || gestureInFlight) {
+            return;
+        }
         boolean enteredTarget = !targetInForeground;
         targetInForeground = true;
         cancelAppSwitchTimeout();
@@ -285,7 +381,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             if (enteredTarget) {
                 Diagnostics.info(this, label + " 已回到前台，浏览保持暂停，等待用户完成评论操作。");
             }
-            notifications.publish(preferences, progressMessage(R.string.phase_comment_paused));
+            notifications.publish(preferences, progressMessage(R.string.summary_browsing_paused));
             return;
         }
         if (enteredTarget) {
@@ -294,6 +390,21 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 Diagnostics.info(this, label + " 已在前台，正在等待当前页面文字用于本地内容定向。"
                         + "命中后仍会随机等待 10–30 秒再上滑。");
             }
+            pageRecoveryPending = true;
+            handler.postDelayed(() -> {
+                pageRecoveryPending = false;
+                if (runner != null && SessionStore.isRunning(preferences)
+                        && targetInForeground && !InteractionSession.isPaused(preferences)) {
+                    lastPageInspection = null;
+                    lastPageInspectionAt = 0L;
+                    onTargetEvent();
+                }
+            }, 500L);
+            return;
+        }
+        PageStateClassifier.Result page = inspectTargetPage();
+        if (!handlePageState(page)) {
+            return;
         }
         if (runner.targetingEnabled()) {
             scheduleContentAnalysis(CONTENT_ANALYSIS_DELAY_MS);
@@ -309,6 +420,18 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private void onTargetLeft() {
         boolean leftTarget = targetInForeground;
         targetInForeground = false;
+        pageRecoveryPending = false;
+        pageWaitChecks = 0;
+        commentPanelBackAttempts = 0;
+        commentPanelWaitChecks = 0;
+        lastPageInspection = null;
+        lastPageInspectionAt = 0L;
+        if (gestureInFlight) {
+            stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
+            return;
+        }
+        actionEpoch++;
+        analyzedContentId = "";
         cancelPendingSwipe();
         cancelContentAnalysis();
         runner.resetVideoDecision();
@@ -327,6 +450,138 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     static boolean isForegroundTransitionEvent(int eventType) {
         return (eventType & (AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                 | AccessibilityEvent.TYPE_WINDOWS_CHANGED)) != 0;
+    }
+
+    private PageStateClassifier.Result inspectTargetPage() {
+        if (runner == null) {
+            return PageStateClassifier.classify(null);
+        }
+        long now = android.os.SystemClock.uptimeMillis();
+        if (lastPageInspection != null && now - lastPageInspectionAt < 600L) {
+            return lastPageInspection;
+        }
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        try {
+            lastPageInspection = AccessibilityPageInspector.inspect(root, runner.targetPackage());
+            lastPageInspectionAt = now;
+            return lastPageInspection;
+        } finally {
+            ContentScanner.recycle(root);
+        }
+    }
+
+    private boolean handlePageState(PageStateClassifier.Result page) {
+        if (page == null) {
+            stopSession(getString(R.string.summary_page_unknown), false, true);
+            return false;
+        }
+        switch (page.state) {
+            case VIDEO_FEED:
+                pageWaitChecks = 0;
+                commentPanelBackAttempts = 0;
+                commentPanelWaitChecks = 0;
+                return true;
+            case COMMENT_PANEL:
+                return recoverCommentPanel();
+            case LOADING:
+                waitForPageRecovery(R.string.summary_page_loading_timeout);
+                return false;
+            case NETWORK_ERROR:
+                waitForPageRecovery(R.string.summary_page_network);
+                return false;
+            case LOGIN:
+                stopSession(getString(R.string.summary_page_login), false, true);
+                return false;
+            case SECURITY_CHALLENGE:
+                stopSession(getString(R.string.summary_page_security), false, true);
+                return false;
+            case PROFILE:
+                stopSession(getString(R.string.summary_page_profile), false, true);
+                return false;
+            case DIALOG:
+                stopSession(getString(R.string.summary_page_dialog), false, true);
+                return false;
+            case OUTSIDE_TARGET:
+            case UNKNOWN:
+            default:
+                Diagnostics.error(this, "页面识别失败：" + page.diagnostic);
+                stopSession(getString(R.string.summary_page_unknown), false, true);
+                return false;
+        }
+    }
+
+    private boolean recoverCommentPanel() {
+        if (commentPanelBackAttempts >= 2) {
+            Diagnostics.error(this, "评论面板经过两次安全返回仍未关闭。");
+            stopSession(getString(R.string.summary_comment_recovery_failed), false, true);
+            return false;
+        }
+        commentPanelBackAttempts++;
+        Diagnostics.info(this, "检测到评论面板，正在进行第 " + commentPanelBackAttempts
+                + " 次安全返回。");
+        pageRecoveryPending = true;
+        cancelPendingSwipe();
+        cancelContentAnalysis();
+        if (!performGlobalAction(GLOBAL_ACTION_BACK)) {
+            pageRecoveryPending = false;
+            stopSession(getString(R.string.summary_comment_recovery_failed), false, true);
+            return false;
+        }
+        handler.postDelayed(this::checkCommentPanelRecovery, 800L);
+        return false;
+    }
+
+    private void checkCommentPanelRecovery() {
+        pageRecoveryPending = false;
+        if (runner == null || !SessionStore.isRunning(preferences)
+                || !targetInForeground || InteractionSession.isPaused(preferences)) {
+            return;
+        }
+        lastPageInspection = null;
+        lastPageInspectionAt = 0L;
+        PageStateClassifier.Result recovered = inspectTargetPage();
+        if (recovered != null && recovered.state == PageStateClassifier.State.VIDEO_FEED) {
+            Diagnostics.info(this, "评论面板已关闭，已重新确认视频页面。");
+            pageWaitChecks = 0;
+            commentPanelBackAttempts = 0;
+            commentPanelWaitChecks = 0;
+            onTargetEvent();
+            return;
+        }
+        if (recovered != null && recovered.state == PageStateClassifier.State.COMMENT_PANEL
+                && commentPanelBackAttempts < 2) {
+            Diagnostics.info(this, "评论输入区仍处于前台，继续执行最后一次安全返回。");
+            recoverCommentPanel();
+            return;
+        }
+        if (recovered != null && recovered.state == PageStateClassifier.State.LOADING
+                && ++commentPanelWaitChecks <= 3) {
+            Diagnostics.info(this, "返回后页面正在切换，等待页面稳定后再次核验。");
+            pageRecoveryPending = true;
+            handler.postDelayed(this::checkCommentPanelRecovery, 500L);
+            return;
+        }
+        String reason = recovered == null ? "页面检查结果为空"
+                : recovered.state + "：" + recovered.diagnostic;
+        Diagnostics.error(this, "评论面板恢复失败：" + reason);
+        stopSession(getString(R.string.summary_comment_recovery_failed), false, true);
+    }
+
+    private void waitForPageRecovery(int terminalSummary) {
+        if (++pageWaitChecks <= 5) {
+            pageRecoveryPending = true;
+            handler.postDelayed(() -> {
+                pageRecoveryPending = false;
+                if (runner != null && SessionStore.isRunning(preferences)
+                        && targetInForeground && !InteractionSession.isPaused(preferences)) {
+                    lastPageInspection = null;
+                    lastPageInspectionAt = 0L;
+                    onTargetEvent();
+                }
+            }, 1_000L);
+        } else {
+            stopSession(getString(terminalSummary), false, true);
+        }
     }
 
     private boolean isTargetWindowActive() {
@@ -364,6 +619,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private boolean canAct() {
         return runner != null
                 && PreviewPlatformPolicy.isAutomaticPageApproved(runner.targetPackage())
+                && screenReady()
                 && targetInForeground
                 && !gestureInFlight
                 && SessionStore.isRunning(preferences)
@@ -436,12 +692,15 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return;
         }
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        ContentScanner.Result scan = ContentScanner.Result.EMPTY;
-        if (CommentWorkflow.isPackageRoot(root, runner.targetPackage())) {
-            scan = ContentScanner.collect(root, ContentScanner.Limits.DEFAULT);
-        } else {
+        String identity = CommentWorkflow.isPackageRoot(root, runner.targetPackage())
+                ? PreviewPlatformPolicy.verifiedContentId(root, runner.targetPackage()) : "";
+        if (identity.isEmpty()) {
             ContentScanner.recycle(root);
+            stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
+            return;
         }
+        ContentScanner.Result scan = ContentScanner.collect(root, ContentScanner.Limits.DEFAULT);
+        analyzedContentId = identity;
         SessionRunner.ContentOutcome outcome = runner.onContentAnalyzed(scan.text);
         persistRunner();
         ContentTargeting.Decision decision = runner.lastDecision();
@@ -490,12 +749,24 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (!canAct()) {
             return;
         }
+        final String before = currentContentId();
+        if (before.isEmpty() || (runner.targetingEnabled() && !before.equals(analyzedContentId))) {
+            stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
+            return;
+        }
         Rect bounds = swipeBounds();
         if (bounds == null) {
             // The active window is no longer the target app: never swipe someone else's screen.
             onTargetLeft();
             return;
         }
+        if (!SessionStore.reserveGestureAttempt(preferences, runner.startedAt())) {
+            stopSession(getString(R.string.summary_attempt_budget), false, true);
+            return;
+        }
+        final SessionRunner attemptedRunner = runner;
+        final int attemptedIndex = runner.activeIndex();
+        final long attemptEpoch = ++actionEpoch;
         final boolean countsAsMatch = runner.pendingSwipeCountsAsMatch();
         final boolean scanLimitAfterSwipe = runner.scanLimitReachedAfterSwipe();
         Path path = new Path();
@@ -508,22 +779,24 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
             @Override
             public void onCompleted(GestureDescription gestureDescription) {
-                gestureInFlight = false;
-                onSwipeCompleted(countsAsMatch, scanLimitAfterSwipe);
+                if (currentAttempt(attemptedRunner, attemptedIndex, attemptEpoch)) {
+                    handler.postDelayed(() -> verifyTransition(attemptedRunner, attemptedIndex, attemptEpoch,
+                            before, countsAsMatch, scanLimitAfterSwipe, MAX_TRANSITION_CHECKS),
+                            TRANSITION_CHECK_MS);
+                }
             }
 
             @Override
             public void onCancelled(GestureDescription gestureDescription) {
-                gestureInFlight = false;
-                if (runner == null || !SessionStore.isRunning(preferences)) {
+                if (!currentAttempt(attemptedRunner, attemptedIndex, attemptEpoch)) {
                     return;
                 }
+                gestureInFlight = false;
                 if (!gestureCancellationRecorded) {
                     gestureCancellationRecorded = true;
-                    Diagnostics.error(AutoSwipeAccessibilityService.this,
-                            "系统取消了上滑手势。可能因目标应用切换、屏幕状态变化或厂商系统限制。");
+                    Diagnostics.error(AutoSwipeAccessibilityService.this, "系统取消了上滑手势，停止本次会话。");
                 }
-                scheduleRandomSwipe();
+                stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
             }
         }, handler);
         if (!dispatched) {
@@ -532,7 +805,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 Diagnostics.error(this,
                         "系统拒绝发送上滑手势（dispatchGesture=false）。请确认无障碍服务仍处于开启状态。");
             }
-            scheduleRandomSwipe();
+            stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
             return;
         }
         gestureInFlight = true;
@@ -541,6 +814,59 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             Diagnostics.info(this, "已向系统提交第一条上滑手势。");
         }
         notifications.publish(preferences, progressMessage(R.string.phase_switching_video));
+    }
+
+    private String currentContentId() {
+        if (runner == null) {
+            return "";
+        }
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        try {
+            if (!CommentWorkflow.isPackageRoot(root, runner.targetPackage())) {
+                return "";
+            }
+            PageStateClassifier.Result page =
+                    AccessibilityPageInspector.inspect(root, runner.targetPackage());
+            return page.isVideoFeed() ? page.contentId : "";
+        } finally {
+            ContentScanner.recycle(root);
+        }
+    }
+
+    private boolean currentAttempt(SessionRunner owner, int index, long epoch) {
+        return runner == owner && owner != null && owner.activeIndex() == index && actionEpoch == epoch
+                && gestureInFlight && targetInForeground && screenReady() && SessionStore.isRunning(preferences)
+                && SessionStore.startedAt(preferences) == owner.startedAt()
+                && !InteractionSession.isPaused(preferences);
+    }
+
+    private void verifyTransition(SessionRunner owner, int index, long epoch, String before,
+                                  boolean countsAsMatch, boolean scanLimitAfterSwipe, int remaining) {
+        if (!currentAttempt(owner, index, epoch)) {
+            return;
+        }
+        lastPageInspection = null;
+        lastPageInspectionAt = 0L;
+        PageStateClassifier.Result afterPage = inspectTargetPage();
+        String after = afterPage != null && afterPage.isVideoFeed() ? afterPage.contentId : "";
+        if (PageTransition.isConfirmed(before, after)) {
+            gestureInFlight = false;
+            onSwipeCompleted(countsAsMatch, scanLimitAfterSwipe);
+        } else if (remaining > 1 && afterPage != null
+                && (afterPage.state == PageStateClassifier.State.VIDEO_FEED
+                || afterPage.state == PageStateClassifier.State.LOADING
+                || afterPage.state == PageStateClassifier.State.NETWORK_ERROR)) {
+            Diagnostics.info(this, "上滑后页面仍在切换，继续第 "
+                    + (MAX_TRANSITION_CHECKS - remaining + 2) + " 次核验。");
+            handler.postDelayed(() -> verifyTransition(owner, index, epoch, before,
+                    countsAsMatch, scanLimitAfterSwipe, remaining - 1), TRANSITION_CHECK_MS);
+        } else {
+            gestureInFlight = false;
+            String reason = afterPage == null ? "页面检查结果为空"
+                    : afterPage.state + "：" + afterPage.diagnostic;
+            Diagnostics.error(this, "上滑后的页面切换未确认：" + reason);
+            stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
+        }
     }
 
     /**
@@ -557,8 +883,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         root.getBoundsInScreen(bounds);
         ContentScanner.recycle(root);
         if (bounds.width() < 100 || bounds.height() < 200) {
-            DisplayMetrics metrics = getResources().getDisplayMetrics();
-            bounds.set(0, 0, metrics.widthPixels, metrics.heightPixels);
+            return null;
         }
         return bounds;
     }
@@ -571,6 +896,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return;
         }
         swipeCount++;
+        analyzedContentId = "";
+        lastPageInspection = null;
+        lastPageInspectionAt = 0L;
         boolean videoCounted = !runner.targetingEnabled() || countsAsMatch;
         SessionRunner.SwipeOutcome outcome = runner.onSwipeCompleted(countsAsMatch, scanLimitAfterSwipe);
         if (videoCounted) {
@@ -618,6 +946,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             Diagnostics.info(this, finishedLabel + " 已完成 " + runner.quota()
                     + (runner.targetingEnabled() ? " 个定向命中视频。" : " 个视频任务。"));
         }
+        actionEpoch++;
+        analyzedContentId = "";
         boolean hasNext = runner.advance(skipped);
         persistRunner();
         if (!hasNext) {
@@ -682,6 +1012,14 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     /** Clears in-memory state only; persisted state is owned by {@link SessionStore}. */
     private void teardownLocalState() {
         cancelAllTimers();
+        actionEpoch++;
+        analyzedContentId = "";
+        pageRecoveryPending = false;
+        commentPanelBackAttempts = 0;
+        commentPanelWaitChecks = 0;
+        pageWaitChecks = 0;
+        lastPageInspection = null;
+        lastPageInspectionAt = 0L;
         ModelGatewayClient.cancelActiveCalls();
         runner = null;
         targetInForeground = false;

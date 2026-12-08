@@ -2,6 +2,7 @@ package com.example.videobrowseassistant;
 
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
@@ -27,10 +28,12 @@ final class StatusCards {
     private TextView serviceGuide;
     private TextView serviceDot;
     private Button appDetailsButton;
+    private Button enableButton;
     private TextView sessionState;
     private TextView sessionDot;
     private TextView notificationWarning;
     private Button notificationButton;
+    private Button pauseButton;
 
     StatusCards(Context context, PageHost host) {
         this.context = context;
@@ -52,7 +55,7 @@ final class StatusCards {
         serviceState.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         copy.addView(serviceState, ui.matchWrap(3));
         header.addView(copy, ui.weighted());
-        Button enableButton = ui.secondaryButton(R.string.action_enable_service);
+        enableButton = ui.secondaryButton(R.string.action_enable_service);
         enableButton.setMinWidth(ui.dp(88));
         enableButton.setMinHeight(ui.dp(42));
         enableButton.setOnClickListener(v -> host.openAccessibilitySettings());
@@ -91,6 +94,19 @@ final class StatusCards {
         notificationButton.setOnClickListener(v -> host.requestNotificationAccess());
         card.addView(notificationButton, ui.matchWrap(8));
 
+        pauseButton = ui.secondaryButton(R.string.action_pause_browsing);
+        pauseButton.setId(R.id.session_pause_resume);
+        pauseButton.setMinHeight(ui.dp(46));
+        pauseButton.setOnClickListener(v -> {
+            if (!SessionStore.isRunning(host.preferences())) {
+                return;
+            }
+            String action = InteractionSession.isPaused(host.preferences())
+                    ? SessionCommandReceiver.ACTION_RESUME_BROWSING
+                    : SessionCommandReceiver.ACTION_PAUSE_BROWSING;
+            context.sendBroadcast(new Intent(context, SessionCommandReceiver.class).setAction(action));
+        });
+        card.addView(pauseButton, ui.matchWrap(12));
         Button stopButton = ui.secondaryButton(R.string.action_stop_session);
         stopButton.setMinHeight(ui.dp(46));
         stopButton.setOnClickListener(v -> host.stopSession());
@@ -111,7 +127,11 @@ final class StatusCards {
         ui.updateStatusDot(serviceDot, serviceEnabled ? R.color.status_ok : R.color.status_error);
         refreshGuide(serviceEnabled);
 
-        sessionState.setText(sessionText);
+        boolean paused = running && InteractionSession.isPaused(host.preferences());
+        sessionState.setText(paused ? context.getString(R.string.summary_browsing_paused)
+                + "\n" + sessionText : sessionText);
+        pauseButton.setText(paused ? R.string.notification_action_resume : R.string.action_pause_browsing);
+        UiKit.setVisible(pauseButton, running);
         sessionState.setTextColor(ui.color(running ? R.color.status_ok_text : R.color.text_primary));
         ui.updateStatusDot(sessionDot, running ? R.color.status_ok : R.color.status_idle);
         boolean notificationsEnabled = host.areNotificationsEnabled();
@@ -121,6 +141,7 @@ final class StatusCards {
 
     private void refreshGuide(boolean serviceEnabled) {
         if (serviceEnabled) {
+            UiKit.setVisible(enableButton, false);
             serviceGuide.setText(R.string.service_guide_enabled);
             UiKit.setVisible(appDetailsButton, false);
             return;
@@ -131,7 +152,8 @@ final class StatusCards {
         } else {
             serviceGuide.setText(R.string.service_guide_disabled);
         }
-        UiKit.setVisible(appDetailsButton, true);
+        UiKit.setVisible(enableButton, registrationIssue == null);
+        UiKit.setVisible(appDetailsButton, registrationIssue == null);
     }
 
     /** Returns why the bundled service cannot be enabled, or {@code null} when it is declared correctly. */

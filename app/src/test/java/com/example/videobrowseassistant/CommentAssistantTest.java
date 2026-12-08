@@ -52,5 +52,8 @@ public class CommentAssistantTest {
         assertTrue(EngagementPolicy.allowsAutomatedAction(
                 "com.example.videobrowseassistant", "com.example.videobrowseassistant",
                 EngagementPolicy.Action.FAVORITE, true, 0, 5));
+        assertFalse(EngagementPolicy.allowsAutomatedAction(
+                "com.example.videobrowseassistant", "com.example.videobrowseassistant",
+                EngagementPolicy.Action.COMMENT_ASSIST, true, 0, 5));
     }
 }

@@ -23,6 +23,8 @@ final class SessionKeys {
     static final String SESSION_STARTED_AT = "session_started_at";
     static final String SESSION_QUEUE = "session_queue";
     static final String SESSION_TASK_QUOTA = "session_task_quota";
+    static final String SESSION_RESEARCH_PLAN = "session_research_plan_v1";
+    static final String SESSION_GESTURE_ATTEMPTS = "session_gesture_attempts";
     static final String ACTIVE_TASK_INDEX = "active_task_index";
     static final String ACTIVE_TASK_VIDEO_COUNT = "active_task_video_count";
     static final String COMPLETED_TASK_COUNT = "completed_task_count";
@@ -30,6 +32,7 @@ final class SessionKeys {
     static final String SESSION_SUMMARY = "session_summary";
 
     static final int DEFAULT_VIDEOS_PER_APP = 5;
+    static final int MAX_GESTURE_ATTEMPTS = 100;
     static final long MAX_SESSION_MS = 30L * 60L * 1000L;
 
     private SessionKeys() {

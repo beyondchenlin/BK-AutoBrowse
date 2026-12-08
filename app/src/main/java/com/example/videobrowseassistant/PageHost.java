@@ -29,4 +29,7 @@ interface PageHost {
     void requestNotificationAccess();
 
     void toast(int stringRes, boolean longDuration, Object... args);
+
+    /** Transfers user-requested OCR text to the comment draft editor; never sends it. */
+    void useCapturedCommentContext(String text);
 }

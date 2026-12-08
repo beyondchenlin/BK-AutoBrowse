@@ -1,5 +1,7 @@
 package com.example.videobrowseassistant;
 
+import android.view.accessibility.AccessibilityNodeInfo;
+
 import java.util.List;
 
 /** Release readiness, separate from the list of known Android package identifiers. */
@@ -32,6 +34,15 @@ final class PreviewPlatformPolicy {
 
     static boolean isAutomaticPageApproved(String packageName) {
         return readiness(packageName) == Readiness.VERIFIED;
+    }
+
+    /**
+     * Returns a content identity only when the bounded semantic inspector recognizes a feed.
+     * Platform release approval remains a separate gate and is not changed by this classifier.
+     */
+    static String verifiedContentId(AccessibilityNodeInfo root, String packageName) {
+        PageStateClassifier.Result result = AccessibilityPageInspector.inspect(root, packageName);
+        return result.isVideoFeed() ? result.contentId : "";
     }
 
     static boolean isAutomaticTaskApproved(List<String> packages) {

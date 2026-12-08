@@ -1,5 +1,6 @@
 package com.example.videobrowseassistant;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
@@ -17,6 +18,7 @@ import android.widget.TextView;
  * Optional model-gateway settings. Only the HTTPS origin and a server-side profile are
  * persisted; the short-lived device token stays in this card's memory.
  */
+@SuppressLint("UseSwitchCompatOrMaterialCode")
 final class GatewayCard {
     private final Activity activity;
     private final PageHost host;

@@ -17,6 +17,21 @@ final class SessionStore {
     /** Persists the next-session configuration and the frozen snapshot, then marks it running. */
     static void start(SharedPreferences preferences, List<String> queue, int quota, long startedAt,
                       ContentTargeting.Config targeting, String summary) {
+        startSnapshot(preferences, queue, quota, null, startedAt, targeting, summary);
+    }
+
+    static void start(SharedPreferences preferences, ResearchPlan plan, long startedAt,
+                      ContentTargeting.Config targeting, String summary) {
+        if (plan == null || plan.order().isEmpty() || !plan.withinBudget()) {
+            return;
+        }
+        startSnapshot(preferences, plan.order(), plan.quota(plan.order().get(0)),
+                plan, startedAt, targeting, summary);
+    }
+
+    private static void startSnapshot(SharedPreferences preferences, List<String> queue, int quota,
+                                      ResearchPlan plan, long startedAt,
+                                      ContentTargeting.Config targeting, String summary) {
         if (preferences == null || queue == null || queue.isEmpty() || startedAt <= 0L) {
             return;
         }
@@ -29,6 +44,7 @@ final class SessionStore {
                 .putString(SessionKeys.TARGET_PACKAGE, queue.get(0))
                 .putInt(SessionKeys.TASK_VIDEO_COUNT, safeQuota)
                 .putInt(SessionKeys.SESSION_TASK_QUOTA, safeQuota)
+                .putInt(SessionKeys.SESSION_GESTURE_ATTEMPTS, 0)
                 .putInt(SessionKeys.ACTIVE_TASK_INDEX, 0)
                 .putInt(SessionKeys.ACTIVE_TASK_VIDEO_COUNT, 0)
                 .putInt(SessionKeys.COMPLETED_TASK_COUNT, 0)
@@ -36,6 +52,11 @@ final class SessionStore {
                 .putString(SessionKeys.SESSION_SUMMARY, summary == null ? "" : summary)
                 .putLong(SessionKeys.SESSION_STARTED_AT, startedAt)
                 .putBoolean(SessionKeys.SESSION_RUNNING, true);
+        if (plan == null) {
+            editor.remove(SessionKeys.SESSION_RESEARCH_PLAN);
+        } else {
+            editor.putString(SessionKeys.SESSION_RESEARCH_PLAN, plan.encode());
+        }
         InteractionSession.clearEphemeral(editor);
         ContentTargeting.snapshotSession(editor, targeting, safeQuota);
         editor.apply();
@@ -62,6 +83,8 @@ final class SessionStore {
                 .remove(SessionKeys.SESSION_STARTED_AT)
                 .remove(SessionKeys.SESSION_QUEUE)
                 .remove(SessionKeys.SESSION_TASK_QUOTA)
+                .remove(SessionKeys.SESSION_RESEARCH_PLAN)
+                .remove(SessionKeys.SESSION_GESTURE_ATTEMPTS)
                 .remove(SessionKeys.ACTIVE_TASK_INDEX)
                 .remove(SessionKeys.ACTIVE_TASK_VIDEO_COUNT)
                 .remove(SessionKeys.COMPLETED_TASK_COUNT)
@@ -73,6 +96,20 @@ final class SessionStore {
         }
         editor.apply();
         return wasRunning || batchFinished;
+    }
+
+    /** Charge every attempted gesture before dispatch, including failures, across the whole session. */
+    static boolean reserveGestureAttempt(SharedPreferences preferences, long expectedStart) {
+        if (!isRunning(preferences) || expectedStart <= 0L || startedAt(preferences) != expectedStart) {
+            return false;
+        }
+        Object raw = preferences.getAll().get(SessionKeys.SESSION_GESTURE_ATTEMPTS);
+        if (!(raw instanceof Integer)) {
+            return false;
+        }
+        int attempts = (Integer) raw;
+        return attempts >= 0 && attempts < SessionKeys.MAX_GESTURE_ATTEMPTS
+                && preferences.edit().putInt(SessionKeys.SESSION_GESTURE_ATTEMPTS, attempts + 1).commit();
     }
 
     static boolean isRunning(SharedPreferences preferences) {
@@ -107,26 +144,51 @@ final class SessionStore {
         }
         int index = Math.max(0, Math.min(queue.size() - 1,
                 preferences.getInt(SessionKeys.ACTIVE_TASK_INDEX, 0)));
-        int quota = Math.max(1, preferences.getInt(SessionKeys.SESSION_TASK_QUOTA,
-                SessionKeys.DEFAULT_VIDEOS_PER_APP));
+        ResearchPlan frozen = frozenPlan(preferences, queue);
+        if (preferences.contains(SessionKeys.SESSION_RESEARCH_PLAN) && frozen == null) {
+            return Progress.EMPTY;
+        }
+        int quota = frozen == null ? Math.max(1, preferences.getInt(SessionKeys.SESSION_TASK_QUOTA,
+                SessionKeys.DEFAULT_VIDEOS_PER_APP)) : frozen.quota(queue.get(index));
         int videos = Math.max(0, Math.min(quota,
                 preferences.getInt(SessionKeys.ACTIVE_TASK_VIDEO_COUNT, 0)));
-        return new Progress(queue, index, videos, quota);
+        return new Progress(queue, index, videos, quota, frozen);
+    }
+
+    /** A corrupt or mismatched snapshot must not silently fall back to a different task. */
+    static ResearchPlan frozenPlan(SharedPreferences preferences, List<String> queue) {
+        Object value = preferences.getAll().get(SessionKeys.SESSION_RESEARCH_PLAN);
+        if (!(value instanceof String)) {
+            return null;
+        }
+        ResearchPlan plan = ResearchPlan.decode((String) value);
+        return !plan.order().isEmpty() && plan.order().equals(queue) && plan.withinBudget()
+                ? plan : null;
     }
 
     static final class Progress {
-        static final Progress EMPTY = new Progress(java.util.Collections.emptyList(), 0, 0, 0);
+        static final Progress EMPTY = new Progress(java.util.Collections.emptyList(), 0, 0, 0, null);
 
         final List<String> queue;
         final int activeIndex;
         final int activeVideos;
         final int quota;
+        private final ResearchPlan frozen;
 
-        Progress(List<String> queue, int activeIndex, int activeVideos, int quota) {
+        Progress(List<String> queue, int activeIndex, int activeVideos, int quota, ResearchPlan frozen) {
             this.queue = queue;
             this.activeIndex = activeIndex;
             this.activeVideos = activeVideos;
             this.quota = quota;
+            this.frozen = frozen;
+        }
+
+        int quotaFor(String packageName) {
+            return queue.contains(packageName) ? (frozen == null ? quota : frozen.quota(packageName)) : 0;
+        }
+
+        int total() {
+            return frozen == null ? queue.size() * quota : frozen.total();
         }
 
         boolean isEmpty() {

@@ -1,6 +1,8 @@
 package com.example.videobrowseassistant;
 
 import android.accessibilityservice.AccessibilityService;
+import android.annotation.TargetApi;
+import android.annotation.SuppressLint;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
@@ -9,20 +11,30 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.hardware.HardwareBuffer;
 import android.os.Build;
 import android.os.PowerManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
+import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.List;
 
 /** A one-shot diagnostics service. It never dispatches gestures or invokes node actions. */
 public final class ReadOnlyPageProbeService extends AccessibilityService {
     static final PageProbeState STATE = new PageProbeState();
     private boolean screenReceiverRegistered;
+    private final ExecutorService screenshotWorker = Executors.newSingleThreadExecutor(
+            runnable -> new Thread(runnable, "bk-page-screenshot"));
     private final BroadcastReceiver screenOffReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -35,6 +47,7 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        android.util.Log.i("BKReadOnlyProbe", "onServiceConnected pid=" + android.os.Process.myPid());
         List<String> packages = new ArrayList<>();
         for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
             packages.add(platform.packageName);
@@ -46,10 +59,12 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
             return;
         }
         info.packageNames = packages.toArray(new String[0]);
-        info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
+        info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                | AccessibilityEvent.TYPE_WINDOWS_CHANGED;
         setServiceInfo(info);
         if (ensureScreenReceiver()) {
             STATE.connect();
+            android.util.Log.i("BKReadOnlyProbe", "state connected");
         } else {
             STATE.disconnect();
         }
@@ -69,6 +84,7 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
             screenReceiverRegistered = true;
             return true;
         } catch (RuntimeException unavailable) {
+            android.util.Log.e("BKReadOnlyProbe", "screen-off receiver registration failed", unavailable);
             return false;
         }
     }
@@ -82,12 +98,24 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event == null || event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                || event.getPackageName() == null) {
+        if (event == null || event.getPackageName() == null) {
+            return;
+        }
+        int eventType = event.getEventType();
+        String eventPackage = event.getPackageName().toString();
+        if (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                || eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            PageProbeState.ScreenshotRequest screenshot = STATE.takeScreenshot(
+                    eventPackage, SystemClock.elapsedRealtime());
+            if (screenshot != null) {
+                captureScreenshot(screenshot);
+            }
+        }
+        if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             return;
         }
         String eventClass = event.getClassName() == null ? "" : event.getClassName().toString();
-        PageProbeState.Request request = STATE.take(event.getPackageName().toString(), eventClass,
+        PageProbeState.Request request = STATE.take(eventPackage, eventClass,
                 SystemClock.elapsedRealtime());
         if (request == null) {
             return;
@@ -100,6 +128,125 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
         } finally {
             STATE.finish(request, sample, SystemClock.elapsedRealtime());
         }
+    }
+
+    private void captureScreenshot(PageProbeState.ScreenshotRequest request) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            STATE.finishScreenshot(request, null, "当前安卓版本不支持无障碍截图。",
+                    SystemClock.elapsedRealtime());
+            return;
+        }
+        PowerManager power = getSystemService(PowerManager.class);
+        KeyguardManager keyguard = getSystemService(KeyguardManager.class);
+        if (power == null || !power.isInteractive() || keyguard == null || keyguard.isKeyguardLocked()) {
+            STATE.finishScreenshot(request, null, "屏幕关闭或处于锁定状态。",
+                    SystemClock.elapsedRealtime());
+            return;
+        }
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) {
+            STATE.finishScreenshot(request, null, "无法读取当前活动窗口。",
+                    SystemClock.elapsedRealtime());
+            return;
+        }
+        AccessibilityWindowInfo window = null;
+        try {
+            if (!request.target.contentEquals(root.getPackageName() == null ? "" : root.getPackageName())
+                    || !root.isVisibleToUser()) {
+                STATE.finishScreenshot(request, null, "当前前台应用与所选应用不一致。",
+                        SystemClock.elapsedRealtime());
+                return;
+            }
+            window = root.getWindow();
+            if (window == null || window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION
+                    || !window.isActive() || !window.isFocused()) {
+                STATE.finishScreenshot(request, null, "当前窗口不是所选应用的活动窗口。",
+                        SystemClock.elapsedRealtime());
+                return;
+            }
+        } finally {
+            if (window != null) {
+                recycleWindow(window);
+            }
+            ContentScanner.recycle(root);
+        }
+        try {
+            java.util.concurrent.Executor mainExecutor =
+                    command -> new Handler(Looper.getMainLooper()).post(command);
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, new TakeScreenshotCallback() {
+                @Override
+                public void onSuccess(ScreenshotResult result) {
+                    HardwareBuffer buffer = result == null ? null : result.getHardwareBuffer();
+                    if (buffer == null) {
+                        STATE.finishScreenshot(request, null, "系统没有返回截图数据。",
+                                SystemClock.elapsedRealtime());
+                        return;
+                    }
+                    try {
+                        screenshotWorker.execute(() -> encodeScreenshot(request, result, buffer));
+                    } catch (RuntimeException unavailable) {
+                        buffer.close();
+                        STATE.finishScreenshot(request, null, "截图处理线程不可用。",
+                                SystemClock.elapsedRealtime());
+                    }
+                }
+
+                @Override
+                public void onFailure(int errorCode) {
+                    STATE.finishScreenshot(request, null, "系统截图失败，错误代码：" + errorCode,
+                            SystemClock.elapsedRealtime());
+                }
+            });
+        } catch (RuntimeException unavailable) {
+            STATE.finishScreenshot(request, null, "系统拒绝当前截图请求。",
+                    SystemClock.elapsedRealtime());
+        }
+    }
+
+    // Called only after captureScreenshot checks SDK_INT >= R.
+    @SuppressLint("UseRequiresApi")
+    @TargetApi(Build.VERSION_CODES.R)
+    private void encodeScreenshot(PageProbeState.ScreenshotRequest request,
+                                  ScreenshotResult result, HardwareBuffer buffer) {
+        byte[] jpeg = null;
+        String error = "";
+        try {
+            Bitmap hardware = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
+            if (hardware == null) {
+                throw new IllegalStateException("无法读取系统截图缓冲区。");
+            }
+            Bitmap bitmap = hardware.copy(Bitmap.Config.ARGB_8888, false);
+            hardware.recycle();
+            if (bitmap == null) {
+                throw new IllegalStateException("无法转换截图格式。");
+            }
+            int maxWidth = 1280;
+            if (bitmap.getWidth() > maxWidth) {
+                int height = Math.max(1, Math.round(bitmap.getHeight()
+                        * (maxWidth / (float) bitmap.getWidth())));
+                Bitmap scaled = Bitmap.createScaledBitmap(bitmap, maxWidth, height, true);
+                bitmap.recycle();
+                bitmap = scaled;
+            }
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            try {
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output)) {
+                    throw new IllegalStateException("截图压缩失败。");
+                }
+                jpeg = output.toByteArray();
+            } finally {
+                bitmap.recycle();
+            }
+            if (jpeg.length > PageProbeState.MAX_SCREENSHOT_BYTES) {
+                jpeg = null;
+                throw new IllegalStateException("截图超过本地临时容量限制。");
+            }
+        } catch (RuntimeException failure) {
+            error = failure.getMessage() == null ? "截图处理失败。" : failure.getMessage();
+        } finally {
+            buffer.close();
+        }
+        STATE.finishScreenshot(request, jpeg, error, SystemClock.elapsedRealtime());
     }
 
     @SuppressWarnings("deprecation")
@@ -139,9 +286,16 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
             return builder.build(request.target, versionOf(request.target), request.synthetic);
         } finally {
             if (window != null) {
-                window.recycle();
+                recycleWindow(window);
             }
-            root.recycle();
+            ContentScanner.recycle(root);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void recycleWindow(AccessibilityWindowInfo window) {
+        if (window != null) {
+            window.recycle();
         }
     }
 
@@ -177,7 +331,7 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
                     return false;
                 }
             } finally {
-                child.recycle();
+                ContentScanner.recycle(child);
             }
         }
         return true;
@@ -219,7 +373,7 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
             try {
                 inspectActionDescriptions(child, depth + 1, target, builder, visited);
             } finally {
-                child.recycle();
+                ContentScanner.recycle(child);
             }
         }
     }
@@ -240,11 +394,13 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
 
     @Override
     public void onInterrupt() {
+        android.util.Log.w("BKReadOnlyProbe", "onInterrupt pid=" + android.os.Process.myPid());
         STATE.clear();
     }
 
     @Override
     public boolean onUnbind(Intent intent) {
+        android.util.Log.w("BKReadOnlyProbe", "onUnbind pid=" + android.os.Process.myPid());
         STATE.disconnect();
         releaseScreenReceiver();
         return super.onUnbind(intent);
@@ -252,8 +408,10 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        android.util.Log.w("BKReadOnlyProbe", "onDestroy pid=" + android.os.Process.myPid());
         STATE.disconnect();
         releaseScreenReceiver();
+        screenshotWorker.shutdownNow();
         super.onDestroy();
     }
 }

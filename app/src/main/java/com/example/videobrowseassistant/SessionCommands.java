@@ -10,8 +10,8 @@ package com.example.videobrowseassistant;
  * the main thread (activity callbacks, broadcast receivers and the service share it).</p>
  *
  * <p>If the service is not connected the command is dropped and {@link #dispatch} returns
- * {@code false}; the service re-reads the persisted state when it connects or receives its next
- * accessibility event, so nothing is lost.</p>
+ * {@code false}; a start without a connected service is rejected, and a later connection never
+ * replays a stale session.</p>
  */
 final class SessionCommands {
     enum Command {
@@ -21,6 +21,8 @@ final class SessionCommands {
         SESSION_STOPPED,
         /** Browsing was paused and a page-text capture was requested. */
         PAUSE_AND_CAPTURE,
+        /** Browsing was paused without reading page content. */
+        PAUSE_BROWSING,
         /** Browsing was resumed and short-lived comment data cleared. */
         RESUME_BROWSING,
         /** A fresh draft should be written into the focused input field. */

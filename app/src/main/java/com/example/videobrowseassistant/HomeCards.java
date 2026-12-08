@@ -42,8 +42,13 @@ final class HomeCards {
 
         start = ui.primaryButton(R.string.clean_browse_start);
         start.setMinHeight(ui.dp(54));
-        start.setOnClickListener(v -> host.navigateTo(SessionStore.isRunning(host.preferences())
-                ? MainActivity.Page.STATS : MainActivity.Page.TASK));
+        start.setOnClickListener(v -> {
+            if (SessionStore.isRunning(host.preferences())) {
+                host.stopSession();
+            } else {
+                host.navigateTo(MainActivity.Page.TASK);
+            }
+        });
         card.addView(start, ui.matchWrap(24));
 
         LinearLayout task = ui.card();
@@ -95,6 +100,6 @@ final class HomeCards {
         platforms.setText(String.valueOf(data.completedPlatformTasks));
         plan.setText(ui.string(R.string.clean_plan_summary, task.plannedPackages().size(), task.plannedTotal()));
         start.setText(SessionStore.isRunning(host.preferences())
-                ? R.string.clean_progress : R.string.clean_browse_start);
+                ? R.string.primary_stop : R.string.clean_browse_start);
     }
 }

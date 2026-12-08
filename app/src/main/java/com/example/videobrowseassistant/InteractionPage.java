@@ -1,5 +1,6 @@
 package com.example.videobrowseassistant;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
@@ -24,6 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 /** "互动配置" page: user-triggered comment assistance and the optional model gateway. */
+@SuppressLint("UseSwitchCompatOrMaterialCode")
 final class InteractionPage {
     private static final String STATE_CANDIDATE_TEXTS = "interaction.candidate_texts";
     private static final String STATE_CANDIDATE_RATIONALES = "interaction.candidate_rationales";
@@ -73,7 +75,8 @@ final class InteractionPage {
         card.addView(ui.hint(R.string.comment_card_intro), ui.matchWrap(7));
 
         commentSwitch = ui.toggle(R.string.comment_switch,
-                InteractionSession.isCommentAssistEnabled(preferences));
+                InteractionSession.isCommentAssistEnabled(preferences)
+                        && preferences.getBoolean(InteractionSession.KEY_COMMENT_DISCLOSURE_ACCEPTED, false));
         commentSwitch.setOnCheckedChangeListener((button, isChecked) -> {
             if (restoringControls) {
                 return;
@@ -88,7 +91,11 @@ final class InteractionPage {
                     .putBoolean(InteractionSession.KEY_COMMENT_ASSIST_ENABLED, isChecked);
             if (!isChecked) {
                 cancelPendingGatewayRequest();
+                boolean wasPaused = InteractionSession.isPaused(preferences);
                 InteractionSession.clearEphemeral(editor);
+                if (wasPaused) {
+                    editor.putBoolean(InteractionSession.KEY_COMMENT_PAUSED, true);
+                }
                 clearTransientUi();
             }
             editor.apply();
@@ -224,7 +231,8 @@ final class InteractionPage {
     }
 
     private boolean requirePausedAssist() {
-        if (!InteractionSession.isCommentAssistEnabled(preferences)) {
+        if (!InteractionSession.isCommentAssistEnabled(preferences)
+                || !preferences.getBoolean(InteractionSession.KEY_COMMENT_DISCLOSURE_ACCEPTED, false)) {
             host.toast(R.string.toast_enable_comment_first, false);
             return false;
         }
@@ -233,6 +241,20 @@ final class InteractionPage {
             return false;
         }
         return true;
+    }
+
+    void loadCapturedContext(String text) {
+        String clean = InteractionSession.normalize(text, InteractionSession.MAX_CONTEXT_CHARS);
+        if (clean.length() < 8) {
+            host.toast(R.string.toast_manual_too_short, false);
+            return;
+        }
+        manualContextInput.setText(clean);
+        if (InteractionSession.isCommentAssistEnabled(preferences) && InteractionSession.isPaused(preferences)) {
+            useManualContext();
+        } else {
+            host.toast(R.string.toast_pause_first, true);
+        }
     }
 
     private void useManualContext() {
@@ -309,6 +331,7 @@ final class InteractionPage {
                 boolean stillCurrent = epoch == gatewayEpoch
                         && pendingGatewayCall == call
                         && InteractionSession.isCommentAssistEnabled(preferences)
+                        && preferences.getBoolean(InteractionSession.KEY_COMMENT_DISCLOSURE_ACCEPTED, false)
                         && InteractionSession.isPaused(preferences)
                         && ModelGatewayConfig.savedConfig(preferences).enabled;
                 if (!stillCurrent || activity.isFinishing()) {
@@ -357,8 +380,7 @@ final class InteractionPage {
     }
 
     private void prepareDraft(CommentAssistant.Candidate candidate) {
-        if (candidate == null || !InteractionSession.isPaused(preferences)) {
-            host.toast(R.string.toast_not_paused_for_draft, false);
+        if (candidate == null || !requirePausedAssist()) {
             return;
         }
         String draft = InteractionSession.normalize(candidate.text, InteractionSession.MAX_DRAFT_CHARS);
@@ -480,7 +502,8 @@ final class InteractionPage {
     private void refreshComment() {
         long now = System.currentTimeMillis();
         InteractionSession.clearExpired(preferences, now);
-        boolean enabled = InteractionSession.isCommentAssistEnabled(preferences);
+        boolean enabled = InteractionSession.isCommentAssistEnabled(preferences)
+                && preferences.getBoolean(InteractionSession.KEY_COMMENT_DISCLOSURE_ACCEPTED, false);
         boolean paused = InteractionSession.isPaused(preferences);
         boolean hasContext = InteractionSession.hasFreshContext(preferences, now);
         if (commentSwitch.isChecked() != enabled) {

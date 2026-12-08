@@ -104,4 +104,100 @@ public class PageProbeStateTest {
         assertEquals(PageProbeState.Status.REJECTED, state.status(7));
         assertNull(state.result(7));
     }
+    @Test
+    public void screenshotRequiresConnectedSupportedTargetAndOneExplicitRequest() {
+        PageProbeState state = new PageProbeState();
+        assertFalse(state.armScreenshot(TARGET, OWN, 0));
+        state.connect();
+        assertFalse(state.armScreenshot("unknown.app", OWN, 0));
+        assertTrue(state.armScreenshot(TARGET, OWN, 10));
+        assertFalse(state.armScreenshot(TARGET, OWN, 11));
+        assertEquals(PageProbeState.ScreenshotStatus.ARMED, state.screenshotStatus(12));
+        assertNull(state.takeScreenshot("com.tencent.mm", 13));
+        PageProbeState.ScreenshotRequest token = state.takeScreenshot(TARGET, 14);
+        assertNotNull(token);
+        assertNull(state.takeScreenshot(TARGET, 15));
+        byte[] bytes = new byte[]{1, 2, 3, 4};
+        state.finishScreenshot(token, bytes, "", 16);
+        assertEquals(PageProbeState.ScreenshotStatus.CAPTURED, state.screenshotStatus(17));
+        byte[] first = state.screenshot(17);
+        assertNotNull(first);
+        assertEquals(4, first.length);
+        first[0] = 99;
+        assertEquals(1, state.screenshot(17)[0]);
+    }
+
+    @Test
+    public void screenshotExpiresAndDisconnectClearsTemporaryImage() {
+        PageProbeState state = new PageProbeState();
+        state.connect();
+        assertTrue(state.armScreenshot(TARGET, OWN, 100));
+        PageProbeState.ScreenshotRequest token = state.takeScreenshot(TARGET, 101);
+        state.finishScreenshot(token, new byte[]{1, 2}, "", 102);
+        assertEquals(PageProbeState.ScreenshotStatus.EXPIRED,
+                state.screenshotStatus(102 + PageProbeState.RESULT_MS));
+        assertNull(state.screenshot(102 + PageProbeState.RESULT_MS));
+        assertTrue(state.armScreenshot(TARGET, OWN, 1_000));
+        token = state.takeScreenshot(TARGET, 1_001);
+        state.finishScreenshot(token, new byte[]{3, 4}, "", 1_002);
+        state.disconnect();
+        assertEquals(PageProbeState.ScreenshotStatus.IDLE, state.screenshotStatus(1_003));
+        assertNull(state.screenshot(1_003));
+    }
+
+    @Test
+    public void cancelledScreenshotCannotPublishAndOversizedImageIsRejected() {
+        PageProbeState state = new PageProbeState();
+        state.connect();
+        assertTrue(state.armScreenshot(TARGET, OWN, 100));
+        PageProbeState.ScreenshotRequest old = state.takeScreenshot(TARGET, 101);
+        state.cancelScreenshot();
+        assertTrue(state.armScreenshot(TARGET, OWN, 102));
+        state.finishScreenshot(old, new byte[]{1}, "", 103);
+        assertEquals(PageProbeState.ScreenshotStatus.ARMED, state.screenshotStatus(104));
+        PageProbeState.ScreenshotRequest current = state.takeScreenshot(TARGET, 105);
+        byte[] oversized = new byte[PageProbeState.MAX_SCREENSHOT_BYTES + 1];
+        state.finishScreenshot(current, oversized, "", 106);
+        assertEquals(PageProbeState.ScreenshotStatus.REJECTED, state.screenshotStatus(107));
+        assertNull(state.screenshot(107));
+    }
+
+    @Test
+    public void ocrRequiresFreshScreenshotAndStoresRecognizedTextInMemory() {
+        PageProbeState state = new PageProbeState();
+        state.connect();
+        assertFalse(state.beginOcr(1));
+        assertTrue(state.armScreenshot(TARGET, OWN, 2));
+        PageProbeState.ScreenshotRequest request = state.takeScreenshot(TARGET, 3);
+        state.finishScreenshot(request, new byte[]{1, 2, 3}, "", 4);
+        assertTrue(state.beginOcr(5));
+        assertFalse(state.beginOcr(6));
+        String text = "这是一个用于验证截图文字识别的中文页面";
+        state.finishOcr(text, "");
+        assertFalse(state.isOcrRunning());
+        assertEquals(text, state.ocrText(7));
+        assertEquals("", state.ocrError(7));
+        state.cancelScreenshot();
+        assertEquals("", state.ocrText(8));
+    }
+
+    @Test
+    public void ocrFailureAndScreenshotExpiryClearRecognizedText() {
+        PageProbeState state = new PageProbeState();
+        state.connect();
+        assertTrue(state.armScreenshot(TARGET, OWN, 100));
+        PageProbeState.ScreenshotRequest request = state.takeScreenshot(TARGET, 101);
+        state.finishScreenshot(request, new byte[]{1, 2, 3}, "", 102);
+        assertTrue(state.beginOcr(103));
+        state.finishOcr("", "本地文字识别失败。");
+        assertEquals("", state.ocrText(104));
+        assertEquals("本地文字识别失败。", state.ocrError(104));
+        assertTrue(state.beginOcr(105));
+        state.finishOcr("这是一段有效的中文识别结果", "");
+        assertEquals("这是一段有效的中文识别结果", state.ocrText(106));
+        assertEquals(PageProbeState.ScreenshotStatus.EXPIRED,
+                state.screenshotStatus(102 + PageProbeState.RESULT_MS));
+        assertEquals("", state.ocrText(102 + PageProbeState.RESULT_MS));
+    }
+
 }

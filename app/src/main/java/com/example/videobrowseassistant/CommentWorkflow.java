@@ -33,6 +33,8 @@ final class CommentWorkflow {
     void processPending(String targetPackage) {
         if (preferences == null
                 || !SessionStore.isRunning(preferences)
+                || !InteractionSession.isCommentAssistEnabled(preferences)
+                || !preferences.getBoolean(InteractionSession.KEY_COMMENT_DISCLOSURE_ACCEPTED, false)
                 || !InteractionSession.isPaused(preferences)
                 || !PreviewPlatformPolicy.isAutomaticPageApproved(targetPackage)) {
             return;
@@ -131,12 +133,15 @@ final class CommentWorkflow {
     }
 
     static boolean isPackageRoot(AccessibilityNodeInfo root, String packageName) {
-        return root != null && root.getPackageName() != null
+        return root != null && packageName != null && root.getPackageName() != null
                 && packageName.equals(root.getPackageName().toString());
     }
 
     /** Writes into the focused, visible, editable node only; recycles every node it touched. */
-    private static boolean setTextOnFocusedEditableNode(AccessibilityNodeInfo root, String draft) {
+    static boolean setTextOnFocusedEditableNode(AccessibilityNodeInfo root, String draft) {
+        if (root == null || draft == null || draft.isEmpty()) {
+            return false;
+        }
         Deque<AccessibilityNodeInfo> pending = new ArrayDeque<>();
         pending.add(root);
         boolean applied = false;

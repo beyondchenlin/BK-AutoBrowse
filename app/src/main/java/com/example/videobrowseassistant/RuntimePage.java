@@ -1,5 +1,6 @@
 package com.example.videobrowseassistant;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
@@ -12,6 +13,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 
 /** "运行管理" page: execution preferences, notification access and local diagnostics. */
+@SuppressLint("UseSwitchCompatOrMaterialCode")
 final class RuntimePage {
     private final Activity activity;
     private final PageHost host;

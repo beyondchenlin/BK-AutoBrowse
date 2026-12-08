@@ -36,7 +36,8 @@ final class SessionNotifications {
     /** Publishes {@code message}; identical consecutive states are skipped to avoid churn. */
     void publish(SharedPreferences preferences, String message) {
         boolean running = SessionStore.isRunning(preferences);
-        boolean commentAssistEnabled = InteractionSession.isCommentAssistEnabled(preferences);
+        boolean commentAssistEnabled = InteractionSession.isCommentAssistEnabled(preferences)
+                && preferences.getBoolean(InteractionSession.KEY_COMMENT_DISCLOSURE_ACCEPTED, false);
         boolean commentPaused = InteractionSession.isPaused(preferences);
         boolean hasDraft = InteractionSession.hasFreshDraft(preferences, System.currentTimeMillis());
         String signature = message + "|" + running + "|" + commentAssistEnabled + "|"
@@ -56,6 +57,10 @@ final class SessionNotifications {
                 .setShowWhen(false)
                 .setCategory(Notification.CATEGORY_SERVICE);
         if (running) {
+            if (!commentPaused) {
+                builder.addAction(action(R.string.action_pause_browsing,
+                        SessionCommandReceiver.ACTION_PAUSE_BROWSING, NOTIFICATION_ID + 4));
+            }
             if (commentAssistEnabled && !commentPaused) {
                 builder.addAction(action(R.string.notification_action_pause_capture,
                         SessionCommandReceiver.ACTION_PAUSE_AND_CAPTURE, NOTIFICATION_ID + 1));
@@ -64,7 +69,7 @@ final class SessionNotifications {
                 builder.addAction(action(R.string.notification_action_fill_draft,
                         SessionCommandReceiver.ACTION_FILL_COMMENT_DRAFT, NOTIFICATION_ID + 2));
             }
-            if (commentAssistEnabled && commentPaused) {
+            if (commentPaused) {
                 builder.addAction(action(R.string.notification_action_resume,
                         SessionCommandReceiver.ACTION_RESUME_BROWSING, NOTIFICATION_ID + 3));
             }

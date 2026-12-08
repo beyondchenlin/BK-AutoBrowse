@@ -95,7 +95,7 @@ final class StatsPage {
         SessionStore.Progress current = SessionStore.progress(preferences);
         java.util.List<String> queue = running && !current.isEmpty()
                 ? current.queue : task.plannedPackages();
-        int total = running && !current.isEmpty() ? queue.size() * current.quota : task.plannedTotal();
+        int total = running && !current.isEmpty() ? current.total() : task.plannedTotal();
         int count = running ? Math.min(total, TaskStatsStore.activeVideoRecords(preferences)) : 0;
         progressCount.setText(ui.string(R.string.clean_progress_value, count, total));
         progressCaption.setText(running ? R.string.clean_recorded_progress
@@ -111,7 +111,8 @@ final class StatsPage {
             LinearLayout header = ui.row();
             header.addView(ui.text(platform.labelRes, 15, R.color.text_primary), ui.weighted());
             int index = queue.indexOf(platform.packageName);
-            int quota = running && !current.isEmpty() ? current.quota : task.plannedQuota(platform.packageName);
+            int quota = running && !current.isEmpty()
+                    ? current.quotaFor(platform.packageName) : task.plannedQuota(platform.packageName);
             boolean known = !running || index >= current.activeIndex;
             int completed = running && index == current.activeIndex ? current.activeVideos : 0;
             String status = index < 0 ? ui.string(R.string.clean_not_selected)

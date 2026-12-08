@@ -11,6 +11,8 @@ import android.content.SharedPreferences;
  */
 public final class SessionCommandReceiver extends BroadcastReceiver {
     public static final String ACTION_STOP = "com.example.videobrowseassistant.action.STOP_SESSION";
+    public static final String ACTION_PAUSE_BROWSING =
+            "com.example.videobrowseassistant.action.PAUSE_BROWSING";
     public static final String ACTION_PAUSE_AND_CAPTURE =
             "com.example.videobrowseassistant.action.PAUSE_AND_CAPTURE";
     public static final String ACTION_RESUME_BROWSING =
@@ -35,6 +37,11 @@ public final class SessionCommandReceiver extends BroadcastReceiver {
                 if (!SessionCommands.dispatch(SessionCommands.Command.SESSION_STOPPED)) {
                     SessionNotifications.cancel(context);
                 }
+                break;
+            case PAUSED_ONLY:
+                ModelGatewayClient.cancelActiveCalls();
+                Diagnostics.info(context, "用户暂停浏览，未请求读取页面文字。");
+                SessionCommands.dispatch(SessionCommands.Command.PAUSE_BROWSING);
                 break;
             case PAUSED:
                 Diagnostics.info(context, "用户从通知栏暂停浏览并请求读取当前页面文字。");
@@ -67,6 +74,7 @@ public final class SessionCommandReceiver extends BroadcastReceiver {
     enum Result {
         STOPPED,
         PAUSED,
+        PAUSED_ONLY,
         FILL_REQUESTED,
         RESUMED,
         IGNORED_NOT_RUNNING,
@@ -79,6 +87,8 @@ public final class SessionCommandReceiver extends BroadcastReceiver {
         switch (action) {
             case ACTION_STOP:
                 return R.string.summary_stopped_from_notification;
+            case ACTION_PAUSE_BROWSING:
+                return R.string.summary_browsing_paused;
             case ACTION_PAUSE_AND_CAPTURE:
                 return R.string.summary_pausing_for_capture;
             case ACTION_FILL_COMMENT_DRAFT:
@@ -95,7 +105,8 @@ public final class SessionCommandReceiver extends BroadcastReceiver {
             SessionStore.stop(preferences, summary, false, now);
             return Result.STOPPED;
         }
-        if (!ACTION_PAUSE_AND_CAPTURE.equals(action)
+        if (!ACTION_PAUSE_BROWSING.equals(action)
+                && !ACTION_PAUSE_AND_CAPTURE.equals(action)
                 && !ACTION_FILL_COMMENT_DRAFT.equals(action)
                 && !ACTION_RESUME_BROWSING.equals(action)) {
             return Result.IGNORED_UNKNOWN;
@@ -103,22 +114,32 @@ public final class SessionCommandReceiver extends BroadcastReceiver {
         if (!SessionStore.isRunning(preferences)) {
             return Result.IGNORED_NOT_RUNNING;
         }
+        if (ACTION_PAUSE_BROWSING.equals(action)) {
+            SharedPreferences.Editor editor = preferences.edit();
+            InteractionSession.clearEphemeral(editor);
+            editor.putBoolean(InteractionSession.KEY_COMMENT_PAUSED, true)
+                    .putString(SessionKeys.SESSION_SUMMARY, summary).apply();
+            return Result.PAUSED_ONLY;
+        }
         if (ACTION_PAUSE_AND_CAPTURE.equals(action)) {
-            if (!InteractionSession.isCommentAssistEnabled(preferences)) {
+            if (!InteractionSession.isCommentAssistEnabled(preferences)
+                    || !preferences.getBoolean(InteractionSession.KEY_COMMENT_DISCLOSURE_ACCEPTED, false)) {
                 return Result.IGNORED_ASSIST_DISABLED;
             }
-            preferences.edit()
-                    .putBoolean(InteractionSession.KEY_COMMENT_PAUSED, true)
+            SharedPreferences.Editor editor = preferences.edit();
+            InteractionSession.clearEphemeral(editor);
+            editor.putBoolean(InteractionSession.KEY_COMMENT_PAUSED, true)
                     .putString(InteractionSession.KEY_COMMENT_CAPTURE_REQUEST_ID,
                             InteractionSession.newRequestId())
-                    .remove(InteractionSession.KEY_COMMENT_CAPTURE_RESULT)
-                    .remove(InteractionSession.KEY_COMMENT_CONTEXT)
-                    .remove(InteractionSession.KEY_COMMENT_CONTEXT_CAPTURED_AT)
                     .putString(SessionKeys.SESSION_SUMMARY, summary)
                     .apply();
             return Result.PAUSED;
         }
         if (ACTION_FILL_COMMENT_DRAFT.equals(action)) {
+            if (!InteractionSession.isCommentAssistEnabled(preferences)
+                    || !preferences.getBoolean(InteractionSession.KEY_COMMENT_DISCLOSURE_ACCEPTED, false)) {
+                return Result.IGNORED_ASSIST_DISABLED;
+            }
             if (!InteractionSession.isPaused(preferences)
                     || !InteractionSession.hasFreshDraft(preferences, now)) {
                 return Result.IGNORED_NO_DRAFT;
@@ -129,6 +150,9 @@ public final class SessionCommandReceiver extends BroadcastReceiver {
                     .putString(SessionKeys.SESSION_SUMMARY, summary)
                     .apply();
             return Result.FILL_REQUESTED;
+        }
+        if (!InteractionSession.isPaused(preferences)) {
+            return Result.IGNORED_UNKNOWN;
         }
         SharedPreferences.Editor editor = preferences.edit()
                 .putBoolean(InteractionSession.KEY_COMMENT_PAUSED, false)

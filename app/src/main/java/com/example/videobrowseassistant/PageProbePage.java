@@ -2,13 +2,17 @@ package com.example.videobrowseassistant;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.os.Build;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -32,6 +36,13 @@ final class PageProbePage {
     private Boolean shownConnected;
     private PageProbeState.Status shownStatus;
     private PageStructure shownResult;
+    private long shownScreenshotRevision = -1L;
+    private final TextView screenshotState;
+    private final ImageView screenshotPreview;
+    private final Button screenshotButton;
+    private final Button ocrButton;
+    private final TextView ocrResult;
+    private final Button useOcrTextButton;
     private final TextView serviceState;
     private final TextView captureState;
     private final TextView detail;
@@ -73,6 +84,19 @@ final class PageProbePage {
             }
         });
         action.addView(arm, ui.matchWrap(12));
+        screenshotButton = ui.secondaryButton(R.string.probe_screenshot);
+        screenshotButton.setMinHeight(ui.dp(48));
+        screenshotButton.setOnClickListener(v -> {
+            PageProbeState.ScreenshotStatus status = state.screenshotStatus(SystemClock.elapsedRealtime());
+            if (status == PageProbeState.ScreenshotStatus.ARMED
+                    || status == PageProbeState.ScreenshotStatus.CAPTURING) {
+                state.cancelScreenshot();
+                refresh();
+            } else {
+                confirmScreenshot();
+            }
+        });
+        action.addView(screenshotButton, ui.matchWrap(12));
         card.addView(action, ui.matchWrap(16));
 
         LinearLayout result = ui.card();
@@ -81,6 +105,27 @@ final class PageProbePage {
         likeValue.setId(R.id.probe_like_result);
         favoriteValue = addResult(result, R.string.clean_favorite);
         result.addView(ui.hint(R.string.clean_snapshot_note), ui.matchWrap(8));
+        screenshotState = ui.text(R.string.probe_screenshot_idle, 13, R.color.text_secondary);
+        screenshotState.setId(R.id.probe_screenshot_state);
+        result.addView(screenshotState, ui.matchWrap(10));
+        screenshotPreview = new ImageView(activity);
+        screenshotPreview.setAdjustViewBounds(true);
+        screenshotPreview.setMaxHeight(ui.dp(360));
+        screenshotPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        result.addView(screenshotPreview, ui.matchWrap(8));
+        UiKit.setVisible(screenshotPreview, false);
+        ocrButton = ui.secondaryButton(R.string.probe_ocr_run);
+        ocrButton.setMinHeight(ui.dp(44));
+        ocrButton.setOnClickListener(v -> runScreenshotOcr());
+        result.addView(ocrButton, ui.matchWrap(8));
+        ocrResult = ui.text(R.string.probe_ocr_idle, 13, R.color.text_secondary);
+        ocrResult.setTextIsSelectable(true);
+        ocrResult.setMaxLines(10);
+        result.addView(ocrResult, ui.matchWrap(8));
+        useOcrTextButton = ui.secondaryButton(R.string.probe_ocr_use_context);
+        useOcrTextButton.setMinHeight(ui.dp(44));
+        useOcrTextButton.setOnClickListener(v -> useOcrTextForComment());
+        result.addView(useOcrTextButton, ui.matchWrap(8));
         card.addView(result, ui.matchWrap(12));
         Button refresh = ui.secondaryButton(R.string.probe_refresh);
         refresh.setMinHeight(ui.dp(48));
@@ -102,6 +147,10 @@ final class PageProbePage {
         selfTest.setMinHeight(ui.dp(48));
         selfTest.setOnClickListener(v -> confirmArm(true, false));
         advanced.addView(selfTest, ui.matchWrap(8));
+        Button screenshotSelfTest = ui.secondaryButton(R.string.probe_screenshot_selftest);
+        screenshotSelfTest.setMinHeight(ui.dp(48));
+        screenshotSelfTest.setOnClickListener(v -> confirmScreenshotSelfTest());
+        advanced.addView(screenshotSelfTest, ui.matchWrap(8));
         negativeTest = ui.secondaryButton(R.string.observation_negative_test);
         negativeTest.setMinHeight(ui.dp(48));
         negativeTest.setOnClickListener(v -> confirmArm(true, true));
@@ -148,6 +197,74 @@ final class PageProbePage {
         }
     }
 
+    private void runScreenshotOcr() {
+        long now = SystemClock.elapsedRealtime();
+        byte[] jpeg = state.screenshot(now);
+        if (jpeg == null || !state.beginOcr(now)) {
+            host.toast(R.string.probe_ocr_requires_screenshot, false);
+            return;
+        }
+        refresh();
+        ScreenshotOcr.recognize(jpeg, (text, error) -> {
+            state.finishOcr(text, error);
+            refresh();
+        });
+    }
+
+    private void useOcrTextForComment() {
+        String text = state.ocrText(SystemClock.elapsedRealtime());
+        if (text.length() < 8) {
+            host.toast(R.string.probe_ocr_requires_text, false);
+            return;
+        }
+        host.useCapturedCommentContext(text);
+    }
+
+    private void confirmScreenshotSelfTest() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            host.toast(R.string.probe_screenshot_unsupported, true);
+            return;
+        }
+        new AlertDialog.Builder(activity)
+                .setTitle(R.string.probe_screenshot_title)
+                .setMessage(R.string.probe_screenshot_selftest_consent)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.probe_screenshot_confirm, (dialog, which) -> {
+                    if (!state.armScreenshot(activity.getPackageName(), activity.getPackageName(),
+                            SystemClock.elapsedRealtime())) {
+                        host.toast(R.string.probe_disconnected, true);
+                        return;
+                    }
+                    refresh();
+                    activity.startActivity(new Intent(activity, PageProbeDemoActivity.class));
+                }).show();
+    }
+
+    private void confirmScreenshot() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            host.toast(R.string.probe_screenshot_unsupported, true);
+            return;
+        }
+        int index = target.getSelectedItemPosition();
+        if (index < 0 || index >= platforms.length) {
+            return;
+        }
+        String selected = platforms[index].packageName;
+        new AlertDialog.Builder(activity)
+                .setTitle(R.string.probe_screenshot_title)
+                .setMessage(R.string.probe_screenshot_consent)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.probe_screenshot_confirm, (dialog, which) -> {
+                    if (!state.armScreenshot(selected, activity.getPackageName(),
+                            SystemClock.elapsedRealtime())) {
+                        host.toast(R.string.probe_disconnected, true);
+                        return;
+                    }
+                    refresh();
+                    host.toast(R.string.probe_screenshot_switch_hint, true);
+                }).show();
+    }
+
     private void confirmArm(boolean synthetic, boolean nonVideo) {
         int index = target.getSelectedItemPosition();
         if (!synthetic && (index < 0 || index >= platforms.length)) {
@@ -179,7 +296,8 @@ final class PageProbePage {
         PageProbeState.Status status = state.status(now);
         PageStructure result = state.result(now);
         if (shownConnected == null || shownConnected != connected
-                || shownStatus != status || shownResult != result) {
+                || shownStatus != status || shownResult != result
+                || shownScreenshotRevision != state.screenshotRevision()) {
             refresh();
         }
     }
@@ -211,7 +329,46 @@ final class PageProbePage {
         shownConnected = connected;
         shownStatus = status;
         shownResult = result;
+        shownScreenshotRevision = state.screenshotRevision();
         detail.setText(result == null ? "" : describe(result));
+        PageProbeState.ScreenshotStatus screenshotStatus = state.screenshotStatus(now);
+        switch (screenshotStatus) {
+            case ARMED:
+                screenshotState.setText(R.string.probe_screenshot_armed);
+                break;
+            case CAPTURING:
+                screenshotState.setText(R.string.probe_screenshot_capturing);
+                break;
+            case CAPTURED:
+                screenshotState.setText(R.string.probe_screenshot_captured);
+                break;
+            case EXPIRED:
+                screenshotState.setText(R.string.probe_screenshot_expired);
+                break;
+            case REJECTED:
+                screenshotState.setText(R.string.probe_screenshot_failed);
+                break;
+            default:
+                screenshotState.setText(R.string.probe_screenshot_idle);
+                break;
+        }
+        byte[] screenshot = state.screenshot(now);
+        Bitmap preview = screenshot == null ? null
+                : BitmapFactory.decodeByteArray(screenshot, 0, screenshot.length);
+        screenshotPreview.setImageBitmap(preview);
+        UiKit.setVisible(screenshotPreview, preview != null);
+        String recognizedText = state.ocrText(now);
+        if (state.isOcrRunning()) {
+            ocrResult.setText(R.string.probe_ocr_running);
+        } else if (!recognizedText.isEmpty()) {
+            ocrResult.setText(recognizedText);
+        } else if (!state.ocrError(now).isEmpty()) {
+            ocrResult.setText(state.ocrError(now));
+        } else {
+            ocrResult.setText(R.string.probe_ocr_idle);
+        }
+        ui.setEnabledLook(ocrButton, screenshot != null && !state.isOcrRunning());
+        ui.setEnabledLook(useOcrTextButton, recognizedText.length() >= 8);
         UiKit.setVisible(detail, result != null);
         PublicPageObservation observation = result == null ? PublicPageObservation.unknown() : result.observation;
         pageValue.setText(result != null && result.synthetic
@@ -223,6 +380,7 @@ final class PageProbePage {
         UiKit.setVisible(settings, !connected);
         arm.setText(active ? R.string.clean_cancel_check : R.string.probe_arm);
         ui.setEnabledLook(arm, connected);
+        ui.setEnabledLook(screenshotButton, connected && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R);
         ui.setEnabledLook(selfTest, connected && !active);
         ui.setEnabledLook(negativeTest, connected && !active);
         ui.setEnabledLook(export, connected && PageProbeEvidence.exportable(result));

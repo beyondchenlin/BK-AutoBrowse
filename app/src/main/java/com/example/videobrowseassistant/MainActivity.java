@@ -11,7 +11,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
-import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -20,7 +19,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.View;
-import android.view.WindowInsets;
 import android.view.accessibility.AccessibilityManager;
 import android.widget.Button;
 import android.widget.ImageButton;
@@ -323,7 +321,6 @@ public class MainActivity extends Activity implements PageHost {
         root.addView(homeCards.card, ui.matchWrap(0));
         root.addView(statusCards.serviceCard, ui.matchWrap(12));
         root.addView(taskPage.settingsCard, ui.matchWrap(0));
-        root.addView(taskPage.targetingCard, ui.matchWrap(12));
         root.addView(localResearchPage.card, ui.matchWrap(0));
         root.addView(interactionPage.commentCard, ui.matchWrap(12));
         root.addView(interactionPage.gateway.card, ui.matchWrap(12));
@@ -352,28 +349,17 @@ public class MainActivity extends Activity implements PageHost {
         navigationDivider.setBackgroundColor(ui.color(R.color.border));
         shell.addView(navigationDivider, new LinearLayout.LayoutParams(-1, ui.dp(1)));
         shell.addView(navigation, ui.matchWrap(0));
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            applyEdgeToEdge(shell);
-        }
+        SystemBarLayout.install(this, shell, pageHeader, navigation);
         return shell;
     }
 
-    /** Keep fixed navigation and the last action outside system bars and the keyboard. */
-    @SuppressWarnings("deprecation")
-    private void applyEdgeToEdge(LinearLayout shell) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            return;
-        }
-        getWindow().setDecorFitsSystemWindows(false);
-        shell.setOnApplyWindowInsetsListener((view, insets) -> {
-            Insets bars = insets.getInsets(WindowInsets.Type.systemBars()
-                    | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-            shell.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-            return WindowInsets.CONSUMED;
-        });
-    }
-
     // ---- Navigation --------------------------------------------------------------------------
+
+    @Override
+    public void useCapturedCommentContext(String text) {
+        interactionPage.loadCapturedContext(text);
+        navigateTo(Page.INTERACTION);
+    }
 
     @Override
     public void navigateTo(Page page) {
@@ -397,16 +383,15 @@ public class MainActivity extends Activity implements PageHost {
                 || currentPage == Page.STATS || currentPage == Page.DIAGNOSTICS);
         UiKit.setVisible(settingsButton, home);
         UiKit.setVisible(homeCards.card, home);
-        UiKit.setVisible(statusCards.serviceCard, false);
+        UiKit.setVisible(statusCards.serviceCard, currentPage == Page.RUNTIME);
         UiKit.setVisible(statusCards.sessionCard, currentPage == Page.STATS
                 && SessionStore.isRunning(preferences));
         UiKit.setVisible(runtimePage.settingsCard, currentPage == Page.RUNTIME);
         UiKit.setVisible(pageProbePage.card, currentPage == Page.CHECK);
         UiKit.setVisible(runtimePage.diagnosticsCard, currentPage == Page.DIAGNOSTICS);
         UiKit.setVisible(taskPage.settingsCard, currentPage == Page.TASK);
-        UiKit.setVisible(taskPage.targetingCard, false);
-        UiKit.setVisible(interactionPage.commentCard, false);
-        UiKit.setVisible(interactionPage.gateway.card, false);
+        UiKit.setVisible(interactionPage.commentCard, currentPage == Page.INTERACTION);
+        UiKit.setVisible(interactionPage.gateway.card, currentPage == Page.RUNTIME);
         UiKit.setVisible(localResearchPage.card, currentPage == Page.INTERACTION);
         UiKit.setVisible(statsPage.card, currentPage == Page.STATS);
         statsPage.setDetailed(currentPage == Page.STATS);
@@ -622,6 +607,18 @@ public class MainActivity extends Activity implements PageHost {
      *                              a denial never leads to a second prompt for the same start.
      */
     private void startSession(boolean allowPermissionPrompt) {
+        if (taskPage.hasUnsavedChanges()) {
+            toast(R.string.plan_save_before_start, false);
+            return;
+        }
+        if (taskPage.plannedPackages().isEmpty()) {
+            toast(R.string.toast_select_platform_first, false);
+            return;
+        }
+        if (taskPage.orderedSelectedPackages().isEmpty()) {
+            toast(R.string.plan_missing_platform, true);
+            return;
+        }
         if (!PreviewPlatformPolicy.isAutomaticTaskApproved(taskPage.orderedSelectedPackages())) {
             toast(R.string.preview_automatic_pending, true);
             return;
@@ -630,6 +627,10 @@ public class MainActivity extends Activity implements PageHost {
             Diagnostics.error(this, "无法启动会话：无障碍服务未开启。");
             toast(R.string.toast_enable_service_first, true);
             openAccessibilitySettings();
+            return;
+        }
+        if (!SessionCommands.isConnected()) {
+            toast(R.string.summary_service_disconnected, true);
             return;
         }
         List<String> queue = taskPage.orderedSelectedPackages();
@@ -664,17 +665,24 @@ public class MainActivity extends Activity implements PageHost {
             return;
         }
         interactionPage.cancelPendingGatewayRequest();
-        int quota = taskPage.videosPerApp();
+        ResearchPlan plan = taskPage.savedPlan();
         long startedAt = System.currentTimeMillis();
-        SessionStore.start(preferences, queue, quota, startedAt, targeting,
+        SessionStore.start(preferences, plan, startedAt, targeting,
                 getString(targeting.isReady() ? R.string.summary_starting_targeted
                         : R.string.summary_starting));
-        SessionCommands.dispatch(SessionCommands.Command.SESSION_STARTED);
+        if (!SessionCommands.dispatch(SessionCommands.Command.SESSION_STARTED)
+                || !SessionStore.isRunning(preferences)) {
+            if (SessionStore.isRunning(preferences)) {
+                SessionStore.stop(preferences, getString(R.string.summary_service_disconnected),
+                        false, System.currentTimeMillis());
+            }
+            refreshAll();
+            return;
+        }
         String first = queue.get(0);
-        Diagnostics.info(this, "多平台会话已创建：" + queue.size() + " 个平台，每个平台 " + quota
-                + " 个视频，上滑时间随机 10–30 秒。"
-                + (targeting.isReady() ? "内容定向已冻结，最多扫描 "
-                + ContentTargeting.maxScansForQuota(quota) + " 条。" : "随机节奏模式。")
+        Diagnostics.info(this, "多平台会话已创建：" + queue.size() + " 个平台，计划共 "
+                + plan.total() + " 条，独立配额已冻结。"
+                + (targeting.isReady() ? "内容定向已冻结。" : "普通浏览模式。")
                 + "正在打开 " + Platform.labelFor(first) + "。");
         if (!launchPlatform(this, first)) {
             SessionStore.stop(preferences, getString(R.string.summary_start_failed), false,
@@ -733,7 +741,7 @@ public class MainActivity extends Activity implements PageHost {
         }
         boolean expired = SessionStore.isExpired(preferences, System.currentTimeMillis());
         SessionRunner restored = SessionRunner.restore(preferences);
-        if (!expired && isAccessibilityServiceEnabled() && restored != null
+        if (!expired && isAccessibilityServiceEnabled() && SessionCommands.isConnected() && restored != null
                 && PreviewPlatformPolicy.isAutomaticTaskApproved(restored.queue())) {
             return;
         }

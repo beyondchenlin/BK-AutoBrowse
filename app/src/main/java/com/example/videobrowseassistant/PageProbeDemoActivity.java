@@ -40,6 +40,7 @@ public final class PageProbeDemoActivity extends Activity {
         close.setMinHeight(ui.dp(48));
         close.setOnClickListener(v -> finish());
         root.addView(close, ui.matchWrap(24));
+        SystemBarLayout.install(this, root, root, null);
         setContentView(root);
     }
 

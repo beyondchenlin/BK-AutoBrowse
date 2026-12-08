@@ -22,8 +22,8 @@ android {
         minSdk 26
         targetSdk 36
         // CI passes -PappVersionCode=<run number>; local builds use the checked-in baseline.
-        versionCode((project.findProperty('appVersionCode') ?: '37') as Integer)
-        versionName '0.2.7-preview'
+        versionCode((project.findProperty('appVersionCode') ?: '51') as Integer)
+        versionName '0.2.21-dev'
     }
 
     signingConfigs {
@@ -93,6 +93,7 @@ tasks.register('checkstyle', Checkstyle) {
 }
 
 dependencies {
+    implementation libs.mlkit.text.recognition.chinese
     testImplementation libs.junit
     testImplementation libs.robolectric
     // The android.jar used by local unit tests only contains stubs for org.json.

@@ -39,8 +39,42 @@ public class SessionCommandReceiverTest {
     }
 
     @Test
+    public void plainPauseAndResumeDoNotRequireCommentAssistOrCaptureContent() {
+        InMemoryPreferences preferences = runningSession(false);
+        assertEquals(SessionCommandReceiver.Result.PAUSED_ONLY, SessionCommandReceiver.handle(
+                preferences, SessionCommandReceiver.ACTION_PAUSE_BROWSING, "暂停", 2_000L));
+        assertTrue(SessionStore.isRunning(preferences));
+        assertTrue(InteractionSession.isPaused(preferences));
+        assertFalse(preferences.contains(InteractionSession.KEY_COMMENT_CAPTURE_REQUEST_ID));
+        assertEquals(SessionCommandReceiver.Result.RESUMED, SessionCommandReceiver.handle(
+                preferences, SessionCommandReceiver.ACTION_RESUME_BROWSING, "恢复", 3_000L));
+        assertFalse(InteractionSession.isPaused(preferences));
+        assertTrue(SessionStore.isRunning(preferences));
+        assertEquals(SessionCommandReceiver.Result.IGNORED_UNKNOWN, SessionCommandReceiver.handle(
+                preferences, SessionCommandReceiver.ACTION_RESUME_BROWSING, "", 4_000L));
+    }
+
+    @Test
+    public void plainPauseClearsOldDraftAndCaptureRequestAndStopCannotBeResumed() {
+        InMemoryPreferences preferences = runningSession(true);
+        SessionCommandReceiver.handle(preferences, SessionCommandReceiver.ACTION_PAUSE_AND_CAPTURE,
+                "", 2_000L);
+        preferences.edit().putString(InteractionSession.KEY_COMMENT_DRAFT, "测试草稿").apply();
+        assertEquals(SessionCommandReceiver.Result.PAUSED_ONLY, SessionCommandReceiver.handle(
+                preferences, SessionCommandReceiver.ACTION_PAUSE_BROWSING, "暂停", 3_000L));
+        assertTrue(InteractionSession.isPaused(preferences));
+        assertFalse(preferences.contains(InteractionSession.KEY_COMMENT_DRAFT));
+        assertFalse(preferences.contains(InteractionSession.KEY_COMMENT_CAPTURE_REQUEST_ID));
+        SessionCommandReceiver.handle(preferences, SessionCommandReceiver.ACTION_STOP, "结束", 4_000L);
+        assertEquals(SessionCommandReceiver.Result.IGNORED_NOT_RUNNING, SessionCommandReceiver.handle(
+                preferences, SessionCommandReceiver.ACTION_RESUME_BROWSING, "", 5_000L));
+        assertFalse(SessionStore.isRunning(preferences));
+    }
+
+    @Test
     public void pauseRequestsCaptureAndResumeClearsShortLivedData() {
         InMemoryPreferences preferences = runningSession(true);
+        preferences.edit().putBoolean(InteractionSession.KEY_COMMENT_DISCLOSURE_ACCEPTED, true).apply();
         assertEquals(SessionCommandReceiver.Result.PAUSED, SessionCommandReceiver.handle(
                 preferences, SessionCommandReceiver.ACTION_PAUSE_AND_CAPTURE, "暂停", 2_000L));
         assertTrue(InteractionSession.isPaused(preferences));

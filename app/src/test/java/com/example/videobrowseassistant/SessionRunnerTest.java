@@ -71,6 +71,21 @@ public class SessionRunnerTest {
     }
 
     @Test
+    public void pauseBeforeAConfirmedTransitionDoesNotConsumeTheContentMatch() {
+        SessionRunner runner = targeted(3, 10);
+        String page = "今天分享学习计划如何拆成小目标";
+        runner.onContentAnalyzed(page);
+        assertTrue(runner.pendingSwipeCountsAsMatch());
+        runner.resetVideoDecision();
+        runner.onContentAnalyzed(page);
+        assertTrue(runner.pendingSwipeCountsAsMatch());
+        assertEquals(SessionRunner.SwipeOutcome.CONTINUE, runner.onSwipeCompleted(true, false));
+        assertEquals(1, runner.activeVideos());
+        runner.onContentAnalyzed(page);
+        assertFalse(runner.pendingSwipeCountsAsMatch());
+    }
+
+    @Test
     public void duplicatePagesNeverCountAsMatches() {
         SessionRunner runner = targeted(3, 10);
         String page = "今天分享学习计划如何拆成小目标";
@@ -150,6 +165,77 @@ public class SessionRunnerTest {
         preferences.edit().putLong(SessionKeys.SESSION_STARTED_AT, 1L)
                 .putString(SessionKeys.SESSION_QUEUE, "a.b")
                 .putInt(SessionKeys.ACTIVE_TASK_INDEX, 3).apply();
+        assertNull(SessionRunner.restore(preferences));
+    }
+
+    @Test
+    public void independentPlanFreezesDifferentQuotasAcrossTransitionsAndRestore() {
+        InMemoryPreferences preferences = new InMemoryPreferences();
+        String first = QUEUE.get(0);
+        String second = QUEUE.get(1);
+        ResearchPlan plan = ResearchPlan.empty().withSelected(first, true)
+                .withSelected(second, true).withQuota(first, 2).withQuota(second, 5);
+        SessionStore.start(preferences, plan, 5_000L,
+                new ContentTargeting.Config(true, "学习计划", ""), "");
+        assertTrue(SessionStore.isRunning(preferences));
+        SessionRunner runner = SessionRunner.restore(preferences);
+        assertNotNull(runner);
+        assertEquals(2, runner.quota());
+        assertEquals(ContentTargeting.maxScansForQuota(2), runner.maxScans());
+        assertEquals(7, SessionStore.progress(preferences).total());
+        assertEquals(5, SessionStore.progress(preferences).quotaFor(second));
+
+        // Editing a later plan cannot mutate the active session.
+        assertTrue(plan.withQuota(second, 20).save(preferences, "新计划"));
+        assertEquals(SessionRunner.SwipeOutcome.CONTINUE, runner.onSwipeCompleted(true, false));
+        assertEquals(SessionRunner.SwipeOutcome.PLATFORM_COMPLETED, runner.onSwipeCompleted(true, false));
+        assertTrue(runner.advance(false));
+        assertEquals(5, runner.quota());
+        assertEquals(ContentTargeting.maxScansForQuota(5), runner.maxScans());
+        SharedPreferencesEditorApplier.persist(runner, preferences);
+
+        SessionRunner restored = SessionRunner.restore(preferences);
+        assertNotNull(restored);
+        assertEquals(second, restored.targetPackage());
+        assertEquals(5, restored.quota());
+        assertEquals(7, SessionStore.progress(preferences).total());
+        assertEquals(2, SessionStore.progress(preferences).quotaFor(first));
+        assertEquals(5, SessionStore.progress(preferences).quota);
+        for (int i = 0; i < 4; i++) {
+            assertEquals(SessionRunner.SwipeOutcome.CONTINUE, restored.onSwipeCompleted(true, false));
+        }
+        assertEquals(SessionRunner.SwipeOutcome.PLATFORM_COMPLETED, restored.onSwipeCompleted(true, false));
+        assertFalse(restored.advance(false));
+        assertTrue(SessionStore.stop(preferences, "结束", true, 6_000L));
+        assertFalse(preferences.contains(SessionKeys.SESSION_RESEARCH_PLAN));
+    }
+
+    @Test
+    public void invalidOrMismatchedFrozenPlanDoesNotRestoreLegacyQuota() {
+        InMemoryPreferences preferences = new InMemoryPreferences();
+        ResearchPlan plan = ResearchPlan.empty().withSelected(QUEUE.get(0), true)
+                .withSelected(QUEUE.get(1), true);
+        SessionStore.start(preferences, plan, 5_000L, ContentTargeting.Config.disabled(), "");
+        assertNotNull(SessionRunner.restore(preferences));
+
+        preferences.edit().putString(SessionKeys.SESSION_RESEARCH_PLAN, "invalid").apply();
+        assertNull(SessionRunner.restore(preferences));
+        assertTrue(SessionStore.progress(preferences).isEmpty());
+
+        preferences.edit().putString(SessionKeys.SESSION_RESEARCH_PLAN,
+                plan.withSelected(QUEUE.get(1), false).encode()).apply();
+        assertNull(SessionRunner.restore(preferences));
+        assertTrue(SessionStore.progress(preferences).isEmpty());
+    }
+
+    @Test
+    public void invalidNewPlanDoesNotStartSession() {
+        InMemoryPreferences preferences = new InMemoryPreferences();
+        ResearchPlan plan = ResearchPlan.empty().withSelected(QUEUE.get(0), true)
+                .withSelected(QUEUE.get(1), true).withQuota(QUEUE.get(0), 100)
+                .withQuota(QUEUE.get(1), 100);
+        SessionStore.start(preferences, plan, 5_000L, ContentTargeting.Config.disabled(), "");
+        assertFalse(SessionStore.isRunning(preferences));
         assertNull(SessionRunner.restore(preferences));
     }
 

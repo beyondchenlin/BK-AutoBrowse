@@ -39,10 +39,11 @@ final class SessionRunner {
 
     private final List<String> queue;
     private final long startedAt;
-    private final int quota;
+    private int quota;
+    private ResearchPlan frozenPlan;
     private final boolean targetingEnabled;
     private final ContentTargeting.Config targetingConfig;
-    private final int maxScans;
+    private int maxScans;
     private final Set<String> seenFingerprints = new LinkedHashSet<>();
 
     private int activeIndex;
@@ -60,6 +61,7 @@ final class SessionRunner {
     private boolean pendingSwipeCountsAsMatch;
     private boolean scanLimitReachedAfterSwipe;
     private ContentTargeting.Decision lastDecision;
+    private String pendingFingerprint = "";
 
     SessionRunner(List<String> queue, long startedAt, int quota, int activeIndex, int activeVideos,
                   int completedPlatforms, int skippedPlatforms, ContentTargeting.Config targeting,
@@ -89,18 +91,23 @@ final class SessionRunner {
         if (startedAt <= 0L || queue.isEmpty() || index < 0 || index >= queue.size()) {
             return null;
         }
-        int quota = preferences.getInt(SessionKeys.SESSION_TASK_QUOTA,
-                SessionKeys.DEFAULT_VIDEOS_PER_APP);
+        ResearchPlan frozen = SessionStore.frozenPlan(preferences, queue);
+        if (preferences.contains(SessionKeys.SESSION_RESEARCH_PLAN) && frozen == null) {
+            return null;
+        }
+        int quota = frozen == null ? preferences.getInt(SessionKeys.SESSION_TASK_QUOTA,
+                SessionKeys.DEFAULT_VIDEOS_PER_APP) : frozen.quota(queue.get(index));
         boolean targeting = ContentTargeting.isSessionEnabled(preferences);
         ContentTargeting.Config config = targeting
                 ? ContentTargeting.sessionConfig(preferences) : ContentTargeting.Config.disabled();
-        int maxScans = preferences.getInt(ContentTargeting.KEY_SESSION_MAX_SCANS,
-                ContentTargeting.maxScansForQuota(quota));
+        int maxScans = frozen == null ? preferences.getInt(ContentTargeting.KEY_SESSION_MAX_SCANS,
+                ContentTargeting.maxScansForQuota(quota)) : ContentTargeting.maxScansForQuota(quota);
         SessionRunner runner = new SessionRunner(queue, startedAt, quota, index,
                 preferences.getInt(SessionKeys.ACTIVE_TASK_VIDEO_COUNT, 0),
                 preferences.getInt(SessionKeys.COMPLETED_TASK_COUNT, 0),
                 preferences.getInt(SessionKeys.SKIPPED_TASK_COUNT, 0),
                 config, maxScans);
+        runner.frozenPlan = frozen;
         if (runner.targetingEnabled) {
             runner.scans = Math.max(0, preferences.getInt(ContentTargeting.KEY_ACTIVE_SCANS, 0));
             runner.noMatches = Math.max(0,
@@ -137,6 +144,7 @@ final class SessionRunner {
         decisionHandled = false;
         pendingSwipeCountsAsMatch = false;
         scanLimitReachedAfterSwipe = false;
+        pendingFingerprint = "";
     }
 
     boolean pendingSwipeCountsAsMatch() {
@@ -158,7 +166,8 @@ final class SessionRunner {
     ContentOutcome onContentAnalyzed(String visibleText) {
         ContentTargeting.Decision decision = ContentTargeting.decide(visibleText, targetingConfig);
         String fingerprint = ContentTargeting.fingerprint(visibleText);
-        if (!fingerprint.isEmpty() && !seenFingerprints.add(fingerprint)) {
+        pendingFingerprint = fingerprint;
+        if (!fingerprint.isEmpty() && seenFingerprints.contains(fingerprint)) {
             decision = ContentTargeting.Decision.noMatch("重复页面内容，不计入目标");
         }
         return onContentDecision(decision);
@@ -215,6 +224,9 @@ final class SessionRunner {
             activeVideos++;
         }
         if (targetingEnabled) {
+            if (!pendingFingerprint.isEmpty()) {
+                seenFingerprints.add(pendingFingerprint);
+            }
             resetVideoDecision();
         }
         if (activeVideos >= quota) {
@@ -242,6 +254,10 @@ final class SessionRunner {
             return false;
         }
         activeIndex++;
+        if (frozenPlan != null) {
+            quota = frozenPlan.quota(targetPackage());
+            maxScans = targetingEnabled ? ContentTargeting.maxScansForQuota(quota) : 0;
+        }
         activeVideos = 0;
         scans = 0;
         noMatches = 0;
@@ -260,12 +276,14 @@ final class SessionRunner {
     /** Writes the progress that the UI and a reconnecting service read back. */
     void persist(SharedPreferences.Editor editor) {
         editor.putInt(SessionKeys.ACTIVE_TASK_INDEX, activeIndex)
+                .putInt(SessionKeys.SESSION_TASK_QUOTA, quota)
                 .putInt(SessionKeys.ACTIVE_TASK_VIDEO_COUNT, activeVideos)
                 .putInt(SessionKeys.COMPLETED_TASK_COUNT, completedPlatforms)
                 .putInt(SessionKeys.SKIPPED_TASK_COUNT, skippedPlatforms)
                 .putString(SessionKeys.TARGET_PACKAGE, targetPackage());
         if (targetingEnabled) {
-            editor.putInt(ContentTargeting.KEY_ACTIVE_SCANS, scans)
+            editor.putInt(ContentTargeting.KEY_SESSION_MAX_SCANS, maxScans)
+                    .putInt(ContentTargeting.KEY_ACTIVE_SCANS, scans)
                     .putInt(ContentTargeting.KEY_ACTIVE_NO_MATCHES, noMatches)
                     .putInt(ContentTargeting.KEY_ACTIVE_EXCLUDED, excluded)
                     .putInt(ContentTargeting.KEY_ACTIVE_UNKNOWN, unknown)

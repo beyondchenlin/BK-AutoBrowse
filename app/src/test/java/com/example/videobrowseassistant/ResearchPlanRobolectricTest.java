@@ -48,6 +48,30 @@ public class ResearchPlanRobolectricTest {
     }
 
     @Test
+    public void targetingExclusionAndKeywordsShareTheExplicitSaveBoundary() {
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
+        activity.navigateTo(MainActivity.Page.TASK);
+        EditText include = activity.findViewById(R.id.plan_terms);
+        EditText exclude = activity.findViewById(R.id.plan_exclude_terms);
+        assertTrue(exclude.isShown());
+        assertTrue(activity.findViewById(R.id.plan_targeting_switch).isShown());
+        include.setText("camera");
+        exclude.setText("ads");
+        assertEquals("", activity.preferences().getString(ContentTargeting.KEY_INCLUDE_TERMS, ""));
+        assertEquals("", activity.preferences().getString(ContentTargeting.KEY_EXCLUDE_TERMS, ""));
+        assertFalse(activity.findViewById(R.id.plan_start).isEnabled());
+        activity.findViewById(R.id.plan_save).performClick();
+        assertEquals("camera", activity.preferences().getString(ContentTargeting.KEY_INCLUDE_TERMS, ""));
+        assertEquals("ads", activity.preferences().getString(ContentTargeting.KEY_EXCLUDE_TERMS, ""));
+        activity.navigateTo(MainActivity.Page.TASK);
+        include.setText("other");
+        exclude.setText("changed");
+        activity.findViewById(R.id.plan_discard).performClick();
+        assertEquals("camera", include.getText().toString());
+        assertEquals("ads", exclude.getText().toString());
+    }
+
+    @Test
     public void discardRestoresLastSavedPlanAndKeywords() {
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
         activity.navigateTo(MainActivity.Page.TASK);

@@ -21,4 +21,9 @@
     <item name="quota_xiaohongshu" type="id" />
     <item name="plan_quota_picker" type="id" />
     <item name="plan_move_first" type="id" />
+    <item name="plan_start" type="id" />
+    <item name="plan_exclude_terms" type="id" />
+    <item name="plan_targeting_switch" type="id" />
+    <item name="session_pause_resume" type="id" />
+    <item name="probe_screenshot_state" type="id" />
 </resources>

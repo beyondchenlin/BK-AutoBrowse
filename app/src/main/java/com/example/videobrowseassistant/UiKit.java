@@ -1,5 +1,6 @@
 package com.example.videobrowseassistant;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -24,6 +25,7 @@ import android.widget.TextView;
  * Small view factory shared by the page builders. Colors come from resources so the night
  * variants in {@code values-night/colors.xml} apply automatically.
  */
+@SuppressLint("UseSwitchCompatOrMaterialCode")
 final class UiKit {
     private final Activity activity;
 
