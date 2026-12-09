@@ -10,6 +10,8 @@ import android.widget.TextView;
 /** Home overview. Data is read from the existing task and statistics stores. */
 final class HomeCards {
     final LinearLayout card;
+    /** "使用步骤" block; shown as its own page opened from the settings option. */
+    final LinearLayout guide;
     private final PageHost host;
     private final UiKit ui;
     private final Button start;
@@ -26,7 +28,7 @@ final class HomeCards {
         this.host = host;
         ui = host.ui();
         card = ui.column();
-        LinearLayout guide = ui.card();
+        guide = ui.card();
         guide.addView(ui.sectionTitle(R.string.workflow_title), ui.matchWrap(0));
         guide.addView(ui.hint(PreviewPlatformPolicy.hasApprovedResearchPlatform()
                 ? R.string.workflow_verified_mode : R.string.workflow_internal_test_mode), ui.matchWrap(8));
@@ -71,7 +73,6 @@ final class HomeCards {
             }
         });
         guide.addView(start, ui.matchWrap(8));
-        card.addView(guide, ui.matchWrap(0));
 
         LinearLayout shortcuts = ui.row();
         for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
@@ -92,7 +93,7 @@ final class HomeCards {
         LinearLayout quick = ui.column();
         quick.addView(ui.sectionTitle(R.string.clean_task), ui.matchWrap(0));
         quick.addView(shortcuts, ui.matchWrap(8));
-        card.addView(quick, ui.matchWrap(16));
+        card.addView(quick, ui.matchWrap(0));
 
         LinearLayout summary = ui.card();
         LinearLayout header = ui.row();

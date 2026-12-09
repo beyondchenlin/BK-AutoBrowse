@@ -21,6 +21,8 @@ final class RuntimePage {
     private final SharedPreferences preferences;
 
     final LinearLayout settingsCard;
+    /** Settings option that opens the "使用步骤" page (moved off the home overview). */
+    final LinearLayout usageEntry;
     final LinearLayout diagnosticsCard;
     private Switch autoStartSwitch;
     private Switch keepScreenSwitch;
@@ -33,8 +35,19 @@ final class RuntimePage {
         this.host = host;
         this.ui = host.ui();
         this.preferences = host.preferences();
+        usageEntry = buildUsageEntry();
         settingsCard = buildSettingsCard();
         diagnosticsCard = buildDiagnosticsCard();
+    }
+
+    private LinearLayout buildUsageEntry() {
+        LinearLayout card = ui.card();
+        Button usage = ui.secondaryButton(R.string.workflow_title);
+        usage.setId(R.id.settings_usage);
+        usage.setMinHeight(ui.dp(48));
+        usage.setOnClickListener(v -> host.navigateTo(MainActivity.Page.GUIDE));
+        card.addView(usage, ui.matchWrap(0));
+        return card;
     }
 
     private LinearLayout buildSettingsCard() {

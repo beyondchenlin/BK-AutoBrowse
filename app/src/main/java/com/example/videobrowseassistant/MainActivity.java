@@ -44,7 +44,8 @@ public class MainActivity extends Activity implements PageHost {
         RUNTIME(R.string.page_runtime),
         STATS(R.string.page_stats),
         CHECK(R.string.clean_check),
-        DIAGNOSTICS(R.string.diagnostics_card_title);
+        DIAGNOSTICS(R.string.diagnostics_card_title),
+        GUIDE(R.string.workflow_title);
 
         final int titleRes;
 
@@ -274,7 +275,7 @@ public class MainActivity extends Activity implements PageHost {
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         if (currentPage != Page.HOME) {
-            navigateTo(Page.HOME);
+            navigateTo(backDestination());
             return;
         }
         super.onBackPressed();
@@ -305,7 +306,7 @@ public class MainActivity extends Activity implements PageHost {
         pageHeader.setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(12));
         backButton = ui.iconButton(R.string.clean_back, R.drawable.ic_nav_back);
         backButton.setContentDescription(getString(R.string.action_back_home));
-        backButton.setOnClickListener(v -> navigateTo(Page.HOME));
+        backButton.setOnClickListener(v -> navigateTo(backDestination()));
         pageHeader.addView(backButton, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
         pageTitle = ui.text(currentPage.titleRes, 26, R.color.text_primary);
         pageTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -335,6 +336,8 @@ public class MainActivity extends Activity implements PageHost {
         statsPage = new StatsPage(this, this);
 
         root.addView(homeCards.card, ui.matchWrap(0));
+        root.addView(homeCards.guide, ui.matchWrap(0));
+        root.addView(runtimePage.usageEntry, ui.matchWrap(0));
         root.addView(statusCards.serviceCard, ui.matchWrap(12));
         root.addView(guidedReviewCard.card, ui.matchWrap(0));
         root.addView(taskPage.settingsCard, ui.matchWrap(0));
@@ -397,12 +400,15 @@ public class MainActivity extends Activity implements PageHost {
         boolean home = currentPage == Page.HOME;
         pageTitle.setText(home ? R.string.clean_app_title : currentPage.titleRes);
         UiKit.setVisible(backButton, currentPage == Page.TASK || currentPage == Page.CHECK
-                || currentPage == Page.STATS || currentPage == Page.DIAGNOSTICS);
+                || currentPage == Page.STATS || currentPage == Page.DIAGNOSTICS
+                || currentPage == Page.GUIDE);
         UiKit.setVisible(settingsButton, home);
         UiKit.setVisible(homeCards.card, home);
+        UiKit.setVisible(homeCards.guide, currentPage == Page.GUIDE);
         UiKit.setVisible(statusCards.serviceCard, currentPage == Page.RUNTIME);
         UiKit.setVisible(statusCards.sessionCard, currentPage == Page.STATS
                 && SessionStore.isRunning(preferences));
+        UiKit.setVisible(runtimePage.usageEntry, currentPage == Page.RUNTIME);
         UiKit.setVisible(runtimePage.settingsCard, currentPage == Page.RUNTIME);
         UiKit.setVisible(pageProbePage.card, currentPage == Page.CHECK);
         UiKit.setVisible(runtimePage.diagnosticsCard, currentPage == Page.DIAGNOSTICS);
@@ -416,10 +422,16 @@ public class MainActivity extends Activity implements PageHost {
             boolean selected = currentPage == navigationPages[i]
                     || (navigationPages[i] == Page.TASK
                         && (currentPage == Page.CHECK || currentPage == Page.STATS))
-                    || (navigationPages[i] == Page.RUNTIME && currentPage == Page.DIAGNOSTICS);
+                    || (navigationPages[i] == Page.RUNTIME
+                        && (currentPage == Page.DIAGNOSTICS || currentPage == Page.GUIDE));
             ui.selectNav(navigationButtons[i], selected);
         }
         updateBackCallback();
+    }
+
+    /** Back returns to the overview, except the "使用步骤" page, which returns to settings. */
+    private Page backDestination() {
+        return currentPage == Page.GUIDE ? Page.RUNTIME : Page.HOME;
     }
 
     /** On API 33+ intercept back only while a sub-page is shown, so home still exits normally. */
@@ -438,7 +450,7 @@ public class MainActivity extends Activity implements PageHost {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             return;
         }
-        OnBackInvokedCallback callback = () -> navigateTo(Page.HOME);
+        OnBackInvokedCallback callback = () -> navigateTo(backDestination());
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
         backCallback = callback;

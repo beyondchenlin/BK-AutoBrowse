@@ -45,15 +45,35 @@ public class MainActivityRobolectricTest {
     }
 
     @Test
-    public void homeShowsPermissionAndConfigurationWithoutPretendingToStart() {
+    public void homeNoLongerShowsUsageStepsAndSettingsOptionOpensThem() {
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
         android.widget.Button permission = activity.findViewById(R.id.home_permission);
+        android.widget.Button entry = activity.findViewById(R.id.home_entry);
+        android.widget.Button configure = activity.findViewById(R.id.home_configure);
+        assertFalse(permission.isShown());
+        assertFalse(configure.isShown());
+        assertFalse(entry.isShown());
+
+        activity.navigateTo(MainActivity.Page.RUNTIME);
+        android.widget.Button usage = activity.findViewById(R.id.settings_usage);
+        assertTrue(usage.isShown());
+        assertEquals(activity.getString(R.string.workflow_title), usage.getText().toString());
+        usage.performClick();
+        assertEquals(MainActivity.Page.GUIDE, activity.currentPage());
         assertTrue(permission.isShown());
+        assertTrue(configure.isShown());
+        assertTrue(entry.isShown());
+        assertFalse(activity.findViewById(R.id.settings_usage).isShown());
+
         assertEquals(activity.getString(R.string.primary_enable_service), permission.getText().toString());
         permission.performClick();
         Intent next = Shadows.shadowOf(activity).getNextStartedActivity();
         assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, next.getAction());
-        android.widget.Button entry = activity.findViewById(R.id.home_entry);
+
+        configure.performClick();
+        assertEquals(MainActivity.Page.TASK, activity.currentPage());
+
+        activity.navigateTo(MainActivity.Page.GUIDE);
         assertEquals(activity.getString(R.string.clean_browse_start), entry.getText().toString());
         entry.performClick();
         assertEquals(MainActivity.Page.TASK, activity.currentPage());
@@ -62,6 +82,20 @@ public class MainActivityRobolectricTest {
         assertTrue(activity.findViewById(R.id.plan_manual_open).isShown());
         assertFalse(activity.findViewById(R.id.plan_manual_open).isEnabled());
         assertFalse(SessionStore.isRunning(activity.preferences()));
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void usageStepsPageReturnsToSettingsOnBack() {
+        MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
+        activity.navigateTo(MainActivity.Page.RUNTIME);
+        activity.findViewById(R.id.settings_usage).performClick();
+        assertEquals(MainActivity.Page.GUIDE, activity.currentPage());
+        activity.onBackPressed();
+        assertEquals(MainActivity.Page.RUNTIME, activity.currentPage());
+        activity.onBackPressed();
+        assertEquals(MainActivity.Page.HOME, activity.currentPage());
+        assertFalse(activity.isFinishing());
     }
 
     @Test
