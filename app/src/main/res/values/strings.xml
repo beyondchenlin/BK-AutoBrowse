@@ -100,7 +100,7 @@
     <string name="action_random_candidate">Pick one at random</string>
     <string name="action_resume_browsing">Resume browsing and clear temporary text</string>
     <string name="comment_generation_local_only">Suggestions are generated on this device unless you turn on the model gateway.</string>
-    <string name="comment_engagement_hint">During a session you start, the assistant can auto-like, auto-favorite, and auto-send a short comment on Douyin, Kuaishou, Bilibili and Xiaohongshu before each swipe. Turn each action off below if you do not want it.</string>
+    <string name="comment_engagement_hint">During a session you start, the assistant can auto-like, auto-favorite, and auto-send a short comment on Douyin, Kuaishou, Bilibili and Xiaohongshu. At start, random counts are drawn for the whole session: likes and favorites are each 10%%–20%% of the planned videos (about 5–10 for 50 videos), and comments are 1–2 (at most 3). They are spread over the session, not done before every swipe. Turn each action off below if you do not want it.</string>
     <string name="auto_like_switch">Auto-like before swipe</string>
     <string name="auto_favorite_switch">Auto-favorite before swipe</string>
     <string name="auto_comment_switch">Auto-send comment before swipe</string>

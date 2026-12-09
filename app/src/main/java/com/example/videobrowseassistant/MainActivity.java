@@ -803,6 +803,7 @@ public class MainActivity extends Activity implements PageHost {
         Diagnostics.info(this, "多平台会话已创建：" + queue.size() + " 个平台，计划共 "
                 + plan.total() + " 条，独立配额已冻结。"
                 + (targeting.isReady() ? "内容定向已冻结。" : "普通浏览模式。")
+                + EngagementPlan.describe(EngagementPlan.loadOrCreate(preferences))
                 + "正在打开 " + Platform.labelFor(first) + "。");
         if (!launchPlatform(this, first)) {
             SessionStore.stop(preferences, getString(R.string.summary_start_failed), false,

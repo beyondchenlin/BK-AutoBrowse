@@ -100,7 +100,7 @@
     <string name="action_random_candidate">随机选择一条候选</string>
     <string name="action_resume_browsing">恢复浏览并清除短时内容</string>
     <string name="comment_generation_local_only">候选默认在本机生成；开启模型网关后才会联网。</string>
-    <string name="comment_engagement_hint">你主动启动任务后，在抖音、快手、哔哩哔哩、小红书上滑前可自动点赞、收藏并发送一条短评论。不需要的话在下面关掉对应开关。</string>
+    <string name="comment_engagement_hint">你主动启动任务后，在抖音、快手、哔哩哔哩、小红书上可自动点赞、收藏并发送短评论。启动时会按整轮计划条数随机生成次数：点赞、收藏各为计划条数的 10%%～20%%（刷 50 条约 5～10 次），评论整轮 1～2 次（最多 3 次），并分散在整轮视频中，不会每条都做。不需要的话在下面关掉对应开关。</string>
     <string name="auto_like_switch">上滑前自动点赞</string>
     <string name="auto_favorite_switch">上滑前自动收藏</string>
     <string name="auto_comment_switch">上滑前自动发评论</string>

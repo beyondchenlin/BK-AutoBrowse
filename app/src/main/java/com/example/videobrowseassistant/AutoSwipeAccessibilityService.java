@@ -919,14 +919,24 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         ContentScanner.recycle(root);
         String draft = EngagementSession.resolveCommentDraft(preferences, System.currentTimeMillis(),
                 swipeCount);
+        // Random per-session plan: only the video ordinals drawn at session start get an action.
+        EngagementPlan.Plan engagementPlan = EngagementPlan.loadOrCreate(preferences);
+        int videoOrdinal = EngagementPlan.currentVideoOrdinal(preferences);
         EngagementPlanner.Snapshot snapshot = new EngagementPlanner.Snapshot(
                 SessionStore.isRunning(preferences),
                 InteractionSession.isPaused(preferences),
                 runner.targetPackage(),
                 getPackageName(),
-                EngagementSession.isLikeEnabled(preferences),
-                EngagementSession.isFavoriteEnabled(preferences),
-                EngagementSession.isCommentEnabled(preferences),
+                EngagementSession.isLikeEnabled(preferences)
+                        && EngagementPlan.likeScheduled(engagementPlan, videoOrdinal)
+                        && EngagementSession.likeCount(preferences) < engagementPlan.likeTarget,
+                EngagementSession.isFavoriteEnabled(preferences)
+                        && EngagementPlan.favoriteScheduled(engagementPlan, videoOrdinal)
+                        && EngagementSession.favoriteCount(preferences) < engagementPlan.favoriteTarget,
+                EngagementSession.isCommentEnabled(preferences)
+                        && EngagementPlan.commentScheduled(engagementPlan, videoOrdinal)
+                        && EngagementSession.commentCount(preferences) < engagementPlan.commentTarget
+                        && EngagementSession.commentCount(preferences) < EngagementPlan.COMMENT_HARD_CAP,
                 EngagementSession.likeCount(preferences),
                 EngagementSession.favoriteCount(preferences),
                 EngagementSession.commentCount(preferences),
@@ -1131,6 +1141,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         SessionRunner.SwipeOutcome outcome = runner.onSwipeCompleted(countsAsMatch, scanLimitAfterSwipe);
         if (videoCounted) {
             TaskStatsStore.recordVideoCompleted(preferences);
+            EngagementPlan.recordVideoCompleted(preferences);
         }
         persistRunner();
         if (swipeCount == 1) {

@@ -3,6 +3,7 @@ package com.example.videobrowseassistant;
 import android.content.SharedPreferences;
 
 import java.util.List;
+import java.util.Random;
 
 /**
  * The only writer for session lifecycle state. Every start and every stop path (activity button,
@@ -62,6 +63,8 @@ final class SessionStore {
         }
         InteractionSession.clearEphemeral(editor);
         EngagementSession.clearSessionCounts(editor);
+        EngagementPlan.startSession(editor, startedAt,
+                EngagementPlan.totalVideos(plan, queue, safeQuota), new Random());
         ContentTargeting.snapshotSession(editor, targeting, safeQuota);
         editor.apply();
         TaskStatsStore.startBatch(preferences, startedAt, queue.size());
@@ -98,6 +101,7 @@ final class SessionStore {
                 .remove(SessionKeys.SESSION_SETTLED_INDICES);
         InteractionSession.clearEphemeral(editor);
         EngagementSession.clearSessionCounts(editor);
+        EngagementPlan.clearSession(editor);
         ContentTargeting.clearSession(editor);
         if (!safeSummary.isEmpty()) {
             editor.putString(SessionKeys.SESSION_SUMMARY, safeSummary);
