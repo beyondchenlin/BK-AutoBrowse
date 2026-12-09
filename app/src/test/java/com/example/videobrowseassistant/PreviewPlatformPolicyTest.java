@@ -2,6 +2,7 @@ package com.example.videobrowseassistant;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -42,5 +43,27 @@ public class PreviewPlatformPolicyTest {
         assertFalse(PreviewPlatformPolicy.isAutomaticTaskApproved(Collections.emptyList()));
         assertFalse(PreviewPlatformPolicy.isAutomaticTaskApproved(
                 Arrays.asList("com.ss.android.ugc.aweme", "com.tencent.mm")));
+    }
+
+    @Test
+    public void phaseOnePlatformsAreExecutableForInternalTestWithoutReleaseApproval() {
+        for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
+            assertEquals(PreviewPlatformPolicy.Readiness.UNVERIFIED,
+                    PreviewPlatformPolicy.readiness(platform.packageName));
+            assertFalse(PreviewPlatformPolicy.isAutomaticPageApproved(platform.packageName));
+            assertTrue(PreviewPlatformPolicy.isInternalTestExecutable(platform.packageName));
+        }
+        assertTrue(PreviewPlatformPolicy.isInternalTestTaskExecutable(Arrays.asList(
+                "com.ss.android.ugc.aweme", "com.smile.gifmaker",
+                "tv.danmaku.bili", "com.xingin.xhs")));
+        assertFalse(PreviewPlatformPolicy.isInternalTestExecutable("com.tencent.mm"));
+        assertFalse(PreviewPlatformPolicy.isInternalTestExecutable("com.kuaishou.nebula"));
+        assertFalse(PreviewPlatformPolicy.isInternalTestExecutable("unknown.app"));
+        assertFalse(PreviewPlatformPolicy.isInternalTestExecutable(null));
+        assertFalse(PreviewPlatformPolicy.isInternalTestTaskExecutable(null));
+        assertFalse(PreviewPlatformPolicy.isInternalTestTaskExecutable(Collections.emptyList()));
+        assertFalse(PreviewPlatformPolicy.isInternalTestTaskExecutable(
+                Arrays.asList("com.ss.android.ugc.aweme", "com.tencent.mm")));
+        assertFalse(PreviewPlatformPolicy.hasApprovedResearchPlatform());
     }
 }

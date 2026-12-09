@@ -71,7 +71,7 @@ final class TaskPage {
         intro.addView(ui.sectionTitle(R.string.workflow_step_plan), ui.matchWrap(0));
         intro.addView(ui.hint(R.string.workflow_plan_help), ui.matchWrap(8));
         intro.addView(ui.hint(PreviewPlatformPolicy.hasApprovedResearchPlatform()
-                ? R.string.workflow_verified_mode : R.string.workflow_preview_mode), ui.matchWrap(6));
+                ? R.string.workflow_verified_mode : R.string.workflow_internal_test_mode), ui.matchWrap(6));
         page.addView(intro, ui.matchWrap(0));
         LinearLayout card = ui.card();
         LinearLayout heading = ui.row();
@@ -163,12 +163,12 @@ final class TaskPage {
         finish.addView(discardButton, ui.matchWrap(8));
         workflowHint = ui.hint(R.string.workflow_choose_plan);
         finish.addView(workflowHint, ui.matchWrap(12));
-        primaryActionButton = ui.secondaryButton(R.string.primary_enable_service);
+        primaryActionButton = ui.primaryButton(R.string.primary_enable_service);
         primaryActionButton.setId(R.id.plan_start);
         primaryActionButton.setMinHeight(ui.dp(52));
         primaryActionButton.setOnClickListener(v -> host.performPrimaryAction());
         finish.addView(primaryActionButton, ui.matchWrap(8));
-        manualOpenButton = ui.primaryButton(R.string.guided_start);
+        manualOpenButton = ui.secondaryButton(R.string.guided_start);
         manualOpenButton.setId(R.id.plan_manual_open);
         manualOpenButton.setMinHeight(ui.dp(48));
         manualOpenButton.setOnClickListener(v -> host.startOrShowGuidedReview());
@@ -363,8 +363,15 @@ final class TaskPage {
         refresh();
     }
 
+    /** Release acceptance only. Stays false while the four platforms are UNVERIFIED. */
     boolean automaticPlanApproved() {
         return PreviewPlatformPolicy.isAutomaticTaskApproved(savedPlan.order());
+    }
+
+    /** User-started browsing: release-approved, or an internal test of the four phase-one apps. */
+    boolean canStartAutomaticBrowsing() {
+        return automaticPlanApproved()
+                || PreviewPlatformPolicy.isInternalTestTaskExecutable(orderedSelectedPackages());
     }
 
     boolean canStartGuidedReview() {
@@ -447,20 +454,18 @@ final class TaskPage {
         ContentTargeting.Config targeting = ContentTargeting.savedConfig(preferences);
         int selectedCount = orderedSelectedPackages().size();
         boolean running = SessionStore.isRunning(preferences);
-        boolean automatic = automaticPlanApproved();
-        boolean showAutomatic = running || automatic;
-        UiKit.setVisible(primaryActionButton, showAutomatic);
-        UiKit.setVisible(manualOpenButton, !showAutomatic);
-        ui.setEnabledLook(manualOpenButton, !showAutomatic && canStartGuidedReview());
+        boolean releaseApproved = automaticPlanApproved();
+        boolean internalTest = PreviewPlatformPolicy.isInternalTestTaskExecutable(
+                orderedSelectedPackages());
+        UiKit.setVisible(primaryActionButton, true);
+        UiKit.setVisible(manualOpenButton, !running);
+        ui.setEnabledLook(manualOpenButton, !running && canStartGuidedReview());
         workflowHint.setText(running ? R.string.workflow_running_hint
                 : hasUnsavedChanges() ? R.string.workflow_save_hint
                 : savedPlan.order().isEmpty() ? R.string.workflow_choose_plan
-                : automatic ? R.string.workflow_verified_hint
+                : releaseApproved ? R.string.workflow_verified_hint
+                : internalTest ? R.string.workflow_internal_test_hint
                 : canStartGuidedReview() ? R.string.workflow_manual_hint : R.string.workflow_install_hint);
-        if (!showAutomatic) {
-            ui.setEnabledLook(primaryActionButton, false);
-            return;
-        }
         if (!running) {
             int blocked = 0;
             if (hasUnsavedChanges()) {
@@ -469,7 +474,7 @@ final class TaskPage {
                 blocked = R.string.primary_select_platforms;
             } else if (selectedCount == 0) {
                 blocked = R.string.plan_missing_platform;
-            } else if (!PreviewPlatformPolicy.isAutomaticTaskApproved(orderedSelectedPackages())) {
+            } else if (!releaseApproved && !internalTest) {
                 blocked = R.string.preview_automatic_pending;
             }
             if (blocked != 0) {

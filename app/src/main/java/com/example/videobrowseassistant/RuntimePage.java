@@ -50,7 +50,7 @@ final class RuntimePage {
             }
         });
         card.addView(autoStartSwitch, ui.matchWrap(12));
-        card.addView(ui.hint(R.string.preview_automatic_pending), ui.matchWrap(0));
+        card.addView(ui.hint(R.string.runtime_auto_start_held), ui.matchWrap(0));
 
         keepScreenSwitch = ui.toggle(R.string.runtime_keep_screen,
                 preferences.getBoolean(SessionKeys.KEEP_SCREEN_ON, false));

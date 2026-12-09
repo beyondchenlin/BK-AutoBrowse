@@ -274,7 +274,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             stopSession(getString(R.string.summary_invalid_queue), false, true);
             return false;
         }
-        if (!PreviewPlatformPolicy.isAutomaticTaskApproved(restored.queue())) {
+        if (!PreviewPlatformPolicy.isInternalTestTaskExecutable(restored.queue())) {
             stopSession(getString(R.string.preview_automatic_pending), false, true);
             return false;
         }
@@ -618,7 +618,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
     private boolean canAct() {
         return runner != null
-                && PreviewPlatformPolicy.isAutomaticPageApproved(runner.targetPackage())
+                && PreviewPlatformPolicy.isInternalTestExecutable(runner.targetPackage())
                 && screenReady()
                 && targetInForeground
                 && !gestureInFlight

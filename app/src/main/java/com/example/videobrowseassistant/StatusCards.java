@@ -140,18 +140,7 @@ final class StatusCards {
     }
 
     private void refreshGuide(boolean serviceEnabled) {
-        if (!PreviewPlatformPolicy.hasApprovedResearchPlatform()) {
-            serviceState.setText(R.string.workflow_auto_unavailable);
-            serviceState.setTextColor(ui.color(R.color.text_secondary));
-            ui.updateStatusDot(serviceDot, R.color.status_idle);
-            serviceGuide.setText(R.string.workflow_permission_help);
-            UiKit.setVisible(enableButton, true);
-            enableButton.setText(R.string.probe_enable);
-            enableButton.setOnClickListener(v -> host.requestPageProbeAuthorization());
-            UiKit.setVisible(appDetailsButton, false);
-            return;
-        }
-        enableButton.setText(R.string.action_enable_service);
+        enableButton.setText(R.string.primary_enable_service);
         enableButton.setOnClickListener(v -> host.openAccessibilitySettings());
         if (serviceEnabled) {
             UiKit.setVisible(enableButton, false);

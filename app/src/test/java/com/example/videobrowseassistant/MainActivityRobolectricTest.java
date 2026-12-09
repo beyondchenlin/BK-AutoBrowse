@@ -11,6 +11,7 @@ import android.content.IntentFilter;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Looper;
+import android.provider.Settings;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -45,21 +46,19 @@ public class MainActivityRobolectricTest {
 
     @Test
     public void homeShowsPermissionAndConfigurationWithoutPretendingToStart() {
-        ReadOnlyPageProbeService.STATE.disconnect();
         MainActivity activity = Robolectric.buildActivity(MainActivity.class).setup().get();
         android.widget.Button permission = activity.findViewById(R.id.home_permission);
         assertTrue(permission.isShown());
-        assertEquals(activity.getString(R.string.probe_enable), permission.getText().toString());
+        assertEquals(activity.getString(R.string.primary_enable_service), permission.getText().toString());
         permission.performClick();
-        android.app.AlertDialog dialog =
-                org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-        assertTrue(dialog.isShowing());
-        dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).performClick();
+        Intent next = Shadows.shadowOf(activity).getNextStartedActivity();
+        assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, next.getAction());
         android.widget.Button entry = activity.findViewById(R.id.home_entry);
         assertEquals(activity.getString(R.string.clean_browse_start), entry.getText().toString());
         entry.performClick();
         assertEquals(MainActivity.Page.TASK, activity.currentPage());
-        assertFalse(activity.findViewById(R.id.plan_start).isShown());
+        assertTrue(activity.findViewById(R.id.plan_start).isShown());
+        assertFalse(activity.findViewById(R.id.plan_start).isEnabled());
         assertTrue(activity.findViewById(R.id.plan_manual_open).isShown());
         assertFalse(activity.findViewById(R.id.plan_manual_open).isEnabled());
         assertFalse(SessionStore.isRunning(activity.preferences()));

@@ -36,6 +36,7 @@ final class CommentWorkflow {
                 || !InteractionSession.isCommentAssistEnabled(preferences)
                 || !preferences.getBoolean(InteractionSession.KEY_COMMENT_DISCLOSURE_ACCEPTED, false)
                 || !InteractionSession.isPaused(preferences)
+                // Release gate only. Internal-test browsing must not read or fill a comment.
                 || !PreviewPlatformPolicy.isAutomaticPageApproved(targetPackage)) {
             return;
         }

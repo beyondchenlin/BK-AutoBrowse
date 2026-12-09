@@ -29,14 +29,14 @@ final class HomeCards {
         LinearLayout guide = ui.card();
         guide.addView(ui.sectionTitle(R.string.workflow_title), ui.matchWrap(0));
         guide.addView(ui.hint(PreviewPlatformPolicy.hasApprovedResearchPlatform()
-                ? R.string.workflow_verified_mode : R.string.workflow_preview_mode), ui.matchWrap(8));
+                ? R.string.workflow_verified_mode : R.string.workflow_internal_test_mode), ui.matchWrap(8));
         guide.addView(ui.sectionTitle(R.string.workflow_step_permission), ui.matchWrap(16));
-        permissionStatus = ui.text(R.string.probe_disconnected, 14, R.color.text_secondary);
+        permissionStatus = ui.text(R.string.service_disabled, 14, R.color.text_secondary);
         guide.addView(permissionStatus, ui.matchWrap(6));
-        permission = ui.secondaryButton(R.string.probe_enable);
+        permission = ui.secondaryButton(R.string.primary_enable_service);
         permission.setId(R.id.home_permission);
         permission.setMinHeight(ui.dp(48));
-        permission.setOnClickListener(v -> host.requestPageProbeAuthorization());
+        permission.setOnClickListener(v -> host.openAccessibilitySettings());
         guide.addView(permission, ui.matchWrap(8));
         guide.addView(ui.hint(R.string.workflow_permission_help), ui.matchWrap(8));
         guide.addView(ui.sectionTitle(R.string.workflow_step_plan), ui.matchWrap(16));
@@ -58,7 +58,7 @@ final class HomeCards {
                 host.stopSession();
             } else if (host.guidedReviewInProgress()) {
                 host.navigateTo(MainActivity.Page.TASK);
-            } else if (taskPage != null && taskPage.automaticPlanApproved()) {
+            } else if (taskPage != null && taskPage.canStartAutomaticBrowsing()) {
                 if (taskPage.hasUnsavedChanges() || taskPage.orderedSelectedPackages().isEmpty()) {
                     host.navigateTo(MainActivity.Page.TASK);
                 } else {
@@ -128,10 +128,10 @@ final class HomeCards {
     }
 
     void refreshAuthorization() {
-        boolean connected = ReadOnlyPageProbeService.STATE.isConnected();
-        permissionStatus.setText(connected ? R.string.probe_connected : R.string.probe_disconnected);
-        permissionStatus.setTextColor(ui.color(connected ? R.color.status_ok_text : R.color.text_secondary));
-        permission.setText(connected ? R.string.clean_check : R.string.probe_enable);
+        boolean enabled = host.isAccessibilityServiceEnabled();
+        permissionStatus.setText(enabled ? R.string.service_enabled : R.string.service_disabled);
+        permissionStatus.setTextColor(ui.color(enabled ? R.color.status_ok_text : R.color.text_secondary));
+        permission.setText(enabled ? R.string.home_service_view_settings : R.string.primary_enable_service);
     }
 
     void refresh(TaskPage task) {
@@ -155,10 +155,11 @@ final class HomeCards {
         } else if (task.plannedPackages().isEmpty()) {
             actionHint.setText(R.string.workflow_choose_plan);
             start.setText(R.string.clean_browse_start);
-        } else if (task.automaticPlanApproved() && !task.orderedSelectedPackages().isEmpty()) {
-            actionHint.setText(R.string.workflow_verified_hint);
+        } else if (task.canStartAutomaticBrowsing()) {
+            actionHint.setText(task.automaticPlanApproved()
+                    ? R.string.workflow_verified_hint : R.string.workflow_internal_test_hint);
             start.setText(host.isAccessibilityServiceEnabled()
-                    ? R.string.workflow_start_saved : R.string.action_enable_service);
+                    ? R.string.workflow_start_saved : R.string.primary_enable_service);
         } else if (task.canStartGuidedReview()) {
             actionHint.setText(R.string.workflow_manual_hint);
             start.setText(R.string.guided_start);

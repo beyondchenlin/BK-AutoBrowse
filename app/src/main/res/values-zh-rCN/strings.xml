@@ -18,7 +18,7 @@
     <string name="service_enabled">已开启</string>
     <string name="service_disabled">未开启</string>
     <string name="service_guide_enabled">服务已开启。在任务配置中选择平台后，即可按顺序执行并自动切换。</string>
-    <string name="service_guide_disabled">系统会显示“无障碍”总页面。请向下滑到“已下载的应用”或“已安装的服务”，选择“视频浏览助手无障碍服务”并开启；返回本应用后确认状态为“已开启”。若列表没有本服务或开关不可点，请打开应用详情，在右上角更多菜单中查找“允许受限设置”。</string>
+    <string name="service_guide_disabled">系统会显示“无障碍”总页面。请向下滑到“已下载的应用”或“已安装的服务”，选择“BK 智能浏览助手无障碍服务”并开启；返回本应用后确认状态为“已开启”。若列表没有本服务或开关不可点，请打开应用详情，在右上角更多菜单中查找“允许受限设置”。开启服务不会自动开始浏览。</string>
     <string name="service_registration_issue">检测到服务配置异常：%1$s 请重新安装当前 APK 后再试。</string>
     <string name="registration_issue_disabled">系统将当前 APK 中的服务标记为已禁用。</string>
     <string name="registration_issue_permission">服务缺少系统要求的 BIND_ACCESSIBILITY_SERVICE 权限声明。</string>
@@ -138,6 +138,7 @@
     <string name="gateway_consent_message">仅当你已在视频页暂停并点击“生成候选”时，本应用才会把最多 360 个字符的当前页面可访问文字、关键词和内容方向发送到你配置的 HTTPS 网关。设备令牌仅保留在本次应用内存中；模型/API 密钥不能填写到这里。网关不会自动发布评论，最终发送仍须由你亲自完成。</string>
     <string name="runtime_card_title">运行设置</string>
     <string name="runtime_auto_start">下次启动自动执行</string>
+    <string name="runtime_auto_start_held">此开关保持关闭：打开应用不会自动开始浏览。发行验收尚未通过，内部测试请在任务页由你主动启动。</string>
     <string name="runtime_keep_screen">会话期间保持屏幕常亮</string>
     <string name="runtime_notifications_label">通知</string>
     <string name="runtime_notifications_on">通知已开启</string>
@@ -216,7 +217,7 @@
     <string name="toast_draft_ready">已准备草稿，请回到评论输入框使用通知栏“填入草稿”</string>
     <string name="toast_enable_comment_first">请先开启智能评论辅助</string>
     <string name="toast_enable_service_first">请先向下找到“已下载的应用”，开启本服务</string>
-    <string name="toast_find_service">请向下找到“已下载的应用”，开启视频浏览助手服务</string>
+    <string name="toast_find_service">请在已安装的服务中开启“BK 智能浏览助手无障碍服务”</string>
     <string name="toast_first_platform_failed">第一个平台无法打开，已取消任务</string>
     <string name="toast_gateway_enabled">模型网关已开启；请粘贴后台签发的短期设备令牌</string>
     <string name="toast_gateway_endpoint_saved">已保存新网关地址；启用前需要重新确认数据范围</string>
@@ -439,8 +440,8 @@
     <string name="workflow_title">使用步骤</string>
     <string name="workflow_preview_mode">当前开放手动内容研究和单次只读检查。自动任务未开放，数量和关键词作为研究参考。</string>
     <string name="workflow_verified_mode">先确认授权和计划，再由你主动启动任务。未验收的平台只能手动浏览。</string>
-    <string name="workflow_step_permission">1. 无障碍权限（检查）</string>
-    <string name="workflow_permission_help">点击授权，进入系统无障碍设置，在已安装的服务中选择“BK 页面结构检查（只读）”，手动开启后返回。手动浏览不需要此权限。</string>
+    <string name="workflow_step_permission">1. 开启自动滑动无障碍服务</string>
+    <string name="workflow_permission_help">点击按钮进入系统无障碍设置，在已安装的服务中选择“BK 智能浏览助手无障碍服务”并手动开启，然后返回。开启后不会自动开始浏览，需要你在任务页主动点启动。服务只按计划上滑和切换平台，不会自动点赞、收藏或发送评论。</string>
     <string name="workflow_step_plan">2. 配置浏览计划</string>
     <string name="workflow_plan_help">勾选平台，点击数量按钮调整各平台数量，填写选看和排除词（可选），最后保存。</string>
     <string name="workflow_step_start">3. 保存并启动研究</string>
@@ -448,7 +449,10 @@
     <string name="workflow_save_hint">计划有未保存的修改，请先保存。保存不会自动启动。</string>
     <string name="workflow_install_hint">请确认所有计划平台已安装，返回配置即可调整。</string>
     <string name="workflow_manual_hint">已保存计划，可以开始手动研究任务，并逐个平台核对。不会自动翻页、点赞或统计观看量。</string>
+    <string name="workflow_internal_test_mode">抖音、快手、哔哩哔哩、小红书的发行验收尚未通过。内部测试可由你主动启动自动浏览；打开应用不会自动开始。不会自动点赞、收藏或发送评论。</string>
+    <string name="workflow_internal_test_hint">已保存计划。点启动后才会上滑和切换平台，发行验收仍未通过。不会自动点赞、收藏或发送评论。</string>
     <string name="workflow_verified_hint">已保存计划。自动执行仅限已验收的平台，启动前检查权限与当前设置。</string>
+    <string name="home_service_view_settings">查看无障碍设置</string>
     <string name="workflow_running_hint">任务正在运行，可随时停止。</string>
     <string name="workflow_start_saved">启动已保存任务</string>
     <string name="workflow_auto_unavailable">自动浏览执行暂未开放</string>

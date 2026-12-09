@@ -483,10 +483,9 @@ public class MainActivity extends Activity implements PageHost {
         }
         boolean serviceEnabled = isAccessibilityServiceEnabled();
         if (lastKnownServiceEnabled == null || lastKnownServiceEnabled != serviceEnabled) {
-            Diagnostics.info(this, !PreviewPlatformPolicy.hasApprovedResearchPlatform()
-                    ? "当前仅开放手动浏览及用户授权的只读检查；自动执行未开放。"
-                    : serviceEnabled ? "无障碍执行服务状态：已开启。"
-                    : "无障碍执行服务状态：未开启；请通过系统设置授权。");
+            Diagnostics.info(this, serviceEnabled
+                    ? "无障碍执行服务状态：已开启。发行验收仍未通过，仅可由你主动启动内部测试。"
+                    : "无障碍执行服务状态：未开启；请通过系统设置开启自动滑动服务。打开应用不会自动开始浏览。");
             lastKnownServiceEnabled = serviceEnabled;
         }
         InteractionSession.clearExpired(preferences, System.currentTimeMillis());
@@ -622,7 +621,7 @@ public class MainActivity extends Activity implements PageHost {
         }
         try {
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            Diagnostics.info(this, "已打开系统“无障碍”总页面。请向下找到“已下载的应用”或“已安装的服务”，选择“视频浏览助手无障碍服务”并开启。");
+            Diagnostics.info(this, "已打开系统“无障碍”总页面。请在已安装的服务中开启“BK 智能浏览助手无障碍服务”。开启后不会自动开始浏览。");
             toast(R.string.toast_find_service, true);
         } catch (ActivityNotFoundException exception) {
             Diagnostics.error(this, "无法打开系统无障碍设置：" + exception.getClass().getSimpleName() + "。");
@@ -728,7 +727,7 @@ public class MainActivity extends Activity implements PageHost {
             toast(R.string.plan_missing_platform, true);
             return;
         }
-        if (!PreviewPlatformPolicy.isAutomaticTaskApproved(taskPage.orderedSelectedPackages())) {
+        if (!PreviewPlatformPolicy.isInternalTestTaskExecutable(taskPage.orderedSelectedPackages())) {
             toast(R.string.preview_automatic_pending, true);
             return;
         }
@@ -851,7 +850,7 @@ public class MainActivity extends Activity implements PageHost {
         boolean expired = SessionStore.isExpired(preferences, System.currentTimeMillis());
         SessionRunner restored = SessionRunner.restore(preferences);
         if (!expired && isAccessibilityServiceEnabled() && SessionCommands.isConnected() && restored != null
-                && PreviewPlatformPolicy.isAutomaticTaskApproved(restored.queue())) {
+                && PreviewPlatformPolicy.isInternalTestTaskExecutable(restored.queue())) {
             return;
         }
         Diagnostics.error(this, expired

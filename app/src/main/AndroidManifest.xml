@@ -44,7 +44,6 @@
 
         <service
             android:name=".AutoSwipeAccessibilityService"
-            android:enabled="false"
             android:description="@string/service_description"
             android:exported="true"
             android:label="@string/service_label"
