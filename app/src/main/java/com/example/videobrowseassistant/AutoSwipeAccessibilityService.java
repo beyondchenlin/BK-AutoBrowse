@@ -82,7 +82,13 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private boolean engagementBusy;
     /** Session-wide video ordinal for which engagement already finished; skip re-engage on retry. */
     private int lastEngagedOrdinal = -1;
+    /** True after this video opened / filled / sent the comment composer. */
+    private boolean commentSurfaceTouched;
+    private int commentFillAttempts;
+    private int commentDismissAttempts;
     private static final long ENGAGEMENT_STEP_DELAY_MS = 900L;
+    private static final long COMMENT_FILL_RETRY_DELAY_MS = 700L;
+    private static final long COMMENT_DISMISS_DELAY_MS = 650L;
     private long lastProgressAtElapsedMs;
     private int consecutiveGestureFailures;
     private boolean noProgressWatchdogScheduled;
@@ -340,6 +346,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         engagementInFlight = false;
         engagementBusy = false;
         lastEngagedOrdinal = -1;
+        commentSurfaceTouched = false;
+        commentFillAttempts = 0;
+        commentDismissAttempts = 0;
         cancelPendingEngagement();
         targetInForeground = false;
         gestureInFlight = false;
@@ -918,6 +927,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         engagementBusy = true;
         engagementPhase = EngagementPlanner.Phase.LIKE;
         engagementInFlight = false;
+        commentSurfaceTouched = false;
+        commentFillAttempts = 0;
+        commentDismissAttempts = 0;
         runEngagementStep();
     }
 
@@ -968,7 +980,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 scan.hasEditableInput,
                 scan.folderPickerVisible,
                 draft != null && !draft.isEmpty(),
-                engagementPhase);
+                engagementPhase,
+                commentSurfaceTouched,
+                commentFillAttempts,
+                commentDismissAttempts);
         EngagementPlanner.Step step = EngagementPlanner.decide(snapshot);
         boolean acted = false;
         switch (step) {
@@ -989,22 +1004,40 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             case CLICK_COMMENT_OPEN:
                 acted = EngagementActions.click(scan.commentOpenNode);
                 if (acted) {
+                    commentSurfaceTouched = true;
+                    commentFillAttempts = 0;
                     Diagnostics.info(this, "已打开评论输入。");
                 }
                 break;
             case FILL_COMMENT:
                 acted = EngagementActions.fillEditable(scan.editableNode, draft);
                 if (acted) {
+                    commentSurfaceTouched = true;
                     Diagnostics.info(this, "已填入评论草稿，准备发送。");
                 }
                 break;
+            case RETRY_COMMENT_FILL:
+                commentFillAttempts++;
+                commentSurfaceTouched = true;
+                Diagnostics.info(this, "评论输入框尚未就绪，等待后重试（"
+                        + commentFillAttempts + "/" + CommentPanelPolicy.MAX_FILL_ATTEMPTS + "）。");
+                scan.recycleOwned();
+                scheduleEngagementStep(COMMENT_FILL_RETRY_DELAY_MS);
+                return;
             case CLICK_COMMENT_SEND:
                 acted = EngagementActions.click(scan.commentSendNode);
                 if (acted) {
+                    commentSurfaceTouched = true;
                     EngagementSession.incrementComment(preferences);
                     Diagnostics.info(this, "已自动发送评论。");
                 }
                 break;
+            case TAP_DISMISS_COMMENT:
+                scan.recycleOwned();
+                if (!CommentPanelPolicy.allowGlobalBackToCloseComment()) {
+                    dispatchCommentDismissTap();
+                }
+                return;
             case SKIP_LIKE_ALREADY:
             case SKIP_FAVORITE_ALREADY:
             case SKIP_LIKE_MISSING:
@@ -1030,13 +1063,77 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             scheduleEngagementStep(ENGAGEMENT_STEP_DELAY_MS);
             return;
         }
-        engagementPhase = EngagementPlanner.advanceAfterSkip(engagementPhase);
+        if (step == EngagementPlanner.Step.SKIP_FAVORITE_FOLDER_AMBIGUOUS) {
+            // Close the ambiguous folder sheet before any comment / swipe.
+            engagementPhase = EngagementPlanner.Phase.COMMENT_DISMISS;
+        } else {
+            engagementPhase = EngagementPlanner.advanceAfterSkip(engagementPhase);
+        }
         scan.recycleOwned();
         if (engagementPhase == EngagementPlanner.Phase.DONE) {
             finishEngagementAndSwipe();
         } else {
             scheduleEngagementStep(120L);
         }
+    }
+
+    /**
+     * Taps near the top of the target window to close a leftover comment sheet or folder picker.
+     * Never uses {@code GLOBAL_ACTION_BACK} (see {@link CommentPanelPolicy}).
+     */
+    private void dispatchCommentDismissTap() {
+        if (!canAct()) {
+            engagementPhase = EngagementPlanner.Phase.DONE;
+            finishEngagementAndSwipe();
+            return;
+        }
+        Rect bounds = swipeBounds();
+        if (bounds == null) {
+            onTargetLeft();
+            return;
+        }
+        commentDismissAttempts++;
+        float x = bounds.exactCenterX();
+        float y = bounds.top + bounds.height() * CommentPanelPolicy.dismissTapYFraction();
+        Path path = new Path();
+        path.moveTo(x, y);
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0L, 80L))
+                .build();
+        final long gestureEpoch = actionEpoch;
+        boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription gestureDescription) {
+                if (gestureEpoch != actionEpoch) {
+                    return;
+                }
+                gestureInFlight = false;
+                engagementPhase = EngagementPlanner.Phase.COMMENT_DISMISS;
+                scheduleEngagementStep(COMMENT_DISMISS_DELAY_MS);
+            }
+
+            @Override
+            public void onCancelled(GestureDescription gestureDescription) {
+                if (gestureEpoch != actionEpoch) {
+                    return;
+                }
+                gestureInFlight = false;
+                Diagnostics.info(AutoSwipeAccessibilityService.this,
+                        "关闭评论浮层的轻点被取消，继续尝试上滑。");
+                engagementPhase = EngagementPlanner.Phase.COMMENT_DISMISS;
+                scheduleEngagementStep(COMMENT_DISMISS_DELAY_MS);
+            }
+        }, handler);
+        if (!dispatched) {
+            Diagnostics.info(this, "无法轻点关闭评论浮层，继续上滑。");
+            engagementPhase = EngagementPlanner.Phase.DONE;
+            finishEngagementAndSwipe();
+            return;
+        }
+        gestureInFlight = true;
+        Diagnostics.info(this, "评论或收藏浮层仍在，轻点关闭（"
+                + commentDismissAttempts + "/" + CommentPanelPolicy.MAX_DISMISS_ATTEMPTS
+                + "），不使用返回键。");
     }
 
     /**
@@ -1391,6 +1488,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         engagementInFlight = false;
         engagementBusy = false;
         lastEngagedOrdinal = -1;
+        commentSurfaceTouched = false;
+        commentFillAttempts = 0;
+        commentDismissAttempts = 0;
         applyEventTypes(false);
         releaseScreenWakeLock();
     }

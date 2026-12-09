@@ -178,8 +178,44 @@ public class EngagementPlannerTest {
         assertEquals(EngagementPlanner.Phase.COMMENT_SEND,
                 EngagementPlanner.advanceAfterAction(
                         EngagementPlanner.Phase.COMMENT_FILL, EngagementPlanner.Step.FILL_COMMENT));
-        assertEquals(EngagementPlanner.Phase.DONE,
+        assertEquals(EngagementPlanner.Phase.COMMENT_DISMISS,
                 EngagementPlanner.advanceAfterAction(
                         EngagementPlanner.Phase.COMMENT_SEND, EngagementPlanner.Step.CLICK_COMMENT_SEND));
+    }
+
+    @Test
+    public void afterSendGoesToDismissNotDoneAndRetryFillWhenInputMissing() {
+        EngagementPlanner.Snapshot openFill = new EngagementPlanner.Snapshot(
+                true, false, DOUYIN, OWN, false, false, true,
+                0, 0, 0, EngagementSession.MAX_ACTIONS_PER_SESSION,
+                none(), none(), false, false, false, false, true,
+                EngagementPlanner.Phase.COMMENT_FILL, true, 0, 0);
+        assertEquals(EngagementPlanner.Step.RETRY_COMMENT_FILL, EngagementPlanner.decide(openFill));
+
+        EngagementPlanner.Snapshot dismissNeeded = new EngagementPlanner.Snapshot(
+                true, false, DOUYIN, OWN, false, false, false,
+                0, 0, 0, EngagementSession.MAX_ACTIONS_PER_SESSION,
+                none(), none(), false, true, true, false, true,
+                EngagementPlanner.Phase.COMMENT_DISMISS, true, 0, 0);
+        assertEquals(EngagementPlanner.Step.TAP_DISMISS_COMMENT,
+                EngagementPlanner.decide(dismissNeeded));
+
+        EngagementPlanner.Snapshot dismissDone = new EngagementPlanner.Snapshot(
+                true, false, DOUYIN, OWN, false, false, false,
+                0, 0, 0, EngagementSession.MAX_ACTIONS_PER_SESSION,
+                none(), none(), false, true, true, false, true,
+                EngagementPlanner.Phase.COMMENT_DISMISS, true, 0,
+                CommentPanelPolicy.MAX_DISMISS_ATTEMPTS);
+        assertEquals(EngagementPlanner.Step.PROCEED_SWIPE, EngagementPlanner.decide(dismissDone));
+    }
+
+    @Test
+    public void disabledCommentsStillReachDismissPhaseForLeftoverSheet() {
+        EngagementPlanner.Step step = EngagementPlanner.decide(new EngagementPlanner.Snapshot(
+                true, false, DOUYIN, OWN, false, false, false,
+                0, 0, 0, EngagementSession.MAX_ACTIONS_PER_SESSION,
+                none(), none(), false, true, true, false, true,
+                EngagementPlanner.Phase.LIKE, true, 0, 0));
+        assertEquals(EngagementPlanner.Step.TAP_DISMISS_COMMENT, step);
     }
 }

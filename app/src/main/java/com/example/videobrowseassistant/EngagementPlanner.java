@@ -18,6 +18,10 @@ final class EngagementPlanner {
         CLICK_COMMENT_OPEN,
         CLICK_COMMENT_SEND,
         FILL_COMMENT,
+        /** Editable not ready yet after open; wait and re-scan. */
+        RETRY_COMMENT_FILL,
+        /** Tap above the sheet to close it (never Back). */
+        TAP_DISMISS_COMMENT,
         SKIP_COMMENT_MISSING,
         BLOCKED
     }
@@ -28,6 +32,7 @@ final class EngagementPlanner {
         COMMENT_OPEN,
         COMMENT_FILL,
         COMMENT_SEND,
+        COMMENT_DISMISS,
         DONE
     }
 
@@ -51,6 +56,10 @@ final class EngagementPlanner {
         final boolean folderPickerVisible;
         final boolean draftReady;
         final Phase phase;
+        /** True after this video opened / filled / sent a comment composer. */
+        final boolean commentSurfaceTouched;
+        final int fillAttempts;
+        final int dismissAttempts;
 
         Snapshot(boolean sessionRunning, boolean paused, String targetPackage, String ownPackage,
                 boolean likeEnabled, boolean favoriteEnabled, boolean commentEnabled,
@@ -58,6 +67,19 @@ final class EngagementPlanner {
                 EngagementLabels.Control like, EngagementLabels.Control favorite,
                 boolean hasCommentOpen, boolean hasCommentSend, boolean hasEditableInput,
                 boolean folderPickerVisible, boolean draftReady, Phase phase) {
+            this(sessionRunning, paused, targetPackage, ownPackage, likeEnabled, favoriteEnabled,
+                    commentEnabled, likeCount, favoriteCount, commentCount, maximumCount,
+                    like, favorite, hasCommentOpen, hasCommentSend, hasEditableInput,
+                    folderPickerVisible, draftReady, phase, false, 0, 0);
+        }
+
+        Snapshot(boolean sessionRunning, boolean paused, String targetPackage, String ownPackage,
+                boolean likeEnabled, boolean favoriteEnabled, boolean commentEnabled,
+                int likeCount, int favoriteCount, int commentCount, int maximumCount,
+                EngagementLabels.Control like, EngagementLabels.Control favorite,
+                boolean hasCommentOpen, boolean hasCommentSend, boolean hasEditableInput,
+                boolean folderPickerVisible, boolean draftReady, Phase phase,
+                boolean commentSurfaceTouched, int fillAttempts, int dismissAttempts) {
             this.sessionRunning = sessionRunning;
             this.paused = paused;
             this.targetPackage = targetPackage;
@@ -79,6 +101,9 @@ final class EngagementPlanner {
             this.folderPickerVisible = folderPickerVisible;
             this.draftReady = draftReady;
             this.phase = phase == null ? Phase.LIKE : phase;
+            this.commentSurfaceTouched = commentSurfaceTouched;
+            this.fillAttempts = Math.max(0, fillAttempts);
+            this.dismissAttempts = Math.max(0, dismissAttempts);
         }
     }
 
@@ -131,7 +156,8 @@ final class EngagementPlanner {
                     if (!snap.commentEnabled || !EngagementPolicy.allowsAutomatedAction(
                             snap.targetPackage, snap.ownPackage, EngagementPolicy.Action.COMMENT_SEND,
                             true, snap.commentCount, snap.maximumCount)) {
-                        return Step.PROCEED_SWIPE;
+                        phase = Phase.COMMENT_DISMISS;
+                        continue;
                     }
                     if (snap.hasEditableInput || snap.hasCommentSend) {
                         phase = Phase.COMMENT_FILL;
@@ -140,30 +166,46 @@ final class EngagementPlanner {
                     if (snap.hasCommentOpen) {
                         return Step.CLICK_COMMENT_OPEN;
                     }
-                    return Step.SKIP_COMMENT_MISSING;
+                    phase = Phase.COMMENT_DISMISS;
+                    continue;
 
                 case COMMENT_FILL:
                     if (!snap.commentEnabled || !snap.draftReady) {
-                        return Step.SKIP_COMMENT_MISSING;
+                        phase = Phase.COMMENT_DISMISS;
+                        continue;
                     }
                     if (snap.hasEditableInput) {
                         return Step.FILL_COMMENT;
                     }
+                    if (CommentPanelPolicy.shouldRetryFill(false, snap.fillAttempts)) {
+                        return Step.RETRY_COMMENT_FILL;
+                    }
                     if (snap.hasCommentSend) {
                         return Step.CLICK_COMMENT_SEND;
                     }
-                    return Step.SKIP_COMMENT_MISSING;
+                    phase = Phase.COMMENT_DISMISS;
+                    continue;
 
                 case COMMENT_SEND:
                     if (!snap.commentEnabled || !EngagementPolicy.allowsAutomatedAction(
                             snap.targetPackage, snap.ownPackage, EngagementPolicy.Action.COMMENT_SEND,
                             true, snap.commentCount, snap.maximumCount)) {
-                        return Step.PROCEED_SWIPE;
+                        phase = Phase.COMMENT_DISMISS;
+                        continue;
                     }
                     if (snap.hasCommentSend) {
                         return Step.CLICK_COMMENT_SEND;
                     }
-                    return Step.SKIP_COMMENT_MISSING;
+                    phase = Phase.COMMENT_DISMISS;
+                    continue;
+
+                case COMMENT_DISMISS:
+                    if (CommentPanelPolicy.shouldTapDismiss(snap.folderPickerVisible,
+                            snap.commentSurfaceTouched, snap.hasEditableInput, snap.hasCommentSend,
+                            snap.dismissAttempts)) {
+                        return Step.TAP_DISMISS_COMMENT;
+                    }
+                    return Step.PROCEED_SWIPE;
 
                 case DONE:
                 default:
@@ -185,6 +227,8 @@ final class EngagementPlanner {
             case COMMENT_OPEN:
             case COMMENT_FILL:
             case COMMENT_SEND:
+                return Phase.COMMENT_DISMISS;
+            case COMMENT_DISMISS:
             case DONE:
             default:
                 return Phase.DONE;
@@ -206,7 +250,10 @@ final class EngagementPlanner {
             return Phase.COMMENT_SEND;
         }
         if (step == Step.CLICK_COMMENT_SEND) {
-            return Phase.DONE;
+            return Phase.COMMENT_DISMISS;
+        }
+        if (step == Step.TAP_DISMISS_COMMENT || step == Step.RETRY_COMMENT_FILL) {
+            return phase == null ? Phase.COMMENT_DISMISS : phase;
         }
         return advanceAfterSkip(phase);
     }

@@ -3,7 +3,7 @@
     <string name="app_name">BK 智能浏览助手</string>
     <string name="service_label">BK 智能浏览助手无障碍服务</string>
     <string name="service_description">仅在用户主动开启并启动任务时，按多平台队列切换应用并执行上滑手势。用户开启内容定向后，服务只读取当前目标视频页的可访问文字并在本机判定停留或跳过；评论文字读取仍需从通知栏明确请求。</string>
-    <string name="accessibility_service_description">视频浏览助手会监听窗口变化和执行上滑。内容定向仅在用户主动开启后读取当前目标视频页的可访问文字，在本机按想看/不想看方向筛选；不会上传页面内容、读取账号或消息，不会自动发送评论。</string>
+    <string name="accessibility_service_description">视频浏览助手会监听窗口变化并执行上滑。你主动启动任务后，可按开关自动点赞、收藏或发送短评论。内容定向仅在你开启后读取当前目标视频页的可访问文字，在本机按想看/不想看方向筛选；不会上传页面内容，也不会读取账号或消息。</string>
     <string name="page_home">任务概览</string>
     <string name="page_task">浏览任务</string>
     <string name="page_interaction">草稿</string>
