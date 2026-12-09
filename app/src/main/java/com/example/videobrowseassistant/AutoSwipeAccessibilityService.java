@@ -24,19 +24,19 @@ import java.util.Random;
 
 /**
  * Executes the user-started session: waits for the current target app to be in the foreground,
- * optionally classifies the visible page, swipes after a random 10–30 s delay and switches to the
- * next app when a platform's quota is reached.
+ * swipes after a random 10–30 s delay (ClipPilot-aligned) and switches to the next app when a
+ * platform's quota is reached.
  *
- * <p>Bookkeeping lives in {@link SessionRunner}; page reading in {@link ContentScanner}; comment
- * steps in {@link CommentWorkflow}; the notification in {@link SessionNotifications}. Commands
- * arrive through {@link SessionCommands} instead of SharedPreferences change listeners.</p>
+ * <p>The auto-swipe loop follows {@link SwipeLoopPolicy}: target foreground is enough to schedule;
+ * missing titles / UNKNOWN page classification do not stop the session; gesture cancel or dispatch
+ * refusal reschedules instead of ending. Bookkeeping lives in {@link SessionRunner}; page reading
+ * in {@link ContentScanner}; comment steps in {@link CommentWorkflow}; the notification in
+ * {@link SessionNotifications}. Commands arrive through {@link SessionCommands}.</p>
  */
 public class AutoSwipeAccessibilityService extends AccessibilityService
         implements SessionCommands.Handler, CommentWorkflow.Listener {
     private static final long APP_SWITCH_TIMEOUT_MS = 15L * 1000L;
     private static final long CONTENT_ANALYSIS_DELAY_MS = 750L;
-    private static final long TRANSITION_CHECK_MS = 500L;
-    private static final int MAX_TRANSITION_CHECKS = 5;
     private static final int IDLE_EVENT_TYPES = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
     private static final int RUNNING_EVENT_TYPES = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
             | AccessibilityEvent.TYPE_WINDOWS_CHANGED
@@ -367,7 +367,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     private void onTargetEvent() {
-        if (pageRecoveryPending || gestureInFlight) {
+        // ClipPilot: target app in foreground is enough. Do not gate on page classification /
+        // content identity — real feeds often lack comment/like/title chrome (UNKNOWN).
+        if (gestureInFlight) {
             return;
         }
         boolean enteredTarget = !targetInForeground;
@@ -390,21 +392,6 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 Diagnostics.info(this, label + " 已在前台，正在等待当前页面文字用于本地内容定向。"
                         + "命中后仍会随机等待 10–30 秒再上滑。");
             }
-            pageRecoveryPending = true;
-            handler.postDelayed(() -> {
-                pageRecoveryPending = false;
-                if (runner != null && SessionStore.isRunning(preferences)
-                        && targetInForeground && !InteractionSession.isPaused(preferences)) {
-                    lastPageInspection = null;
-                    lastPageInspectionAt = 0L;
-                    onTargetEvent();
-                }
-            }, 500L);
-            return;
-        }
-        PageStateClassifier.Result page = inspectTargetPage();
-        if (!handlePageState(page)) {
-            return;
         }
         if (runner.targetingEnabled()) {
             scheduleContentAnalysis(CONTENT_ANALYSIS_DELAY_MS);
@@ -426,10 +413,12 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         commentPanelWaitChecks = 0;
         lastPageInspection = null;
         lastPageInspectionAt = 0L;
-        if (gestureInFlight) {
+        // ClipPilot: leaving the target pauses and waits; do not end the session mid-gesture.
+        if (SwipeLoopPolicy.endSessionWhenLeavingDuringGesture() && gestureInFlight) {
             stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
             return;
         }
+        gestureInFlight = false;
         actionEpoch++;
         analyzedContentId = "";
         cancelPendingSwipe();
@@ -504,6 +493,15 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             case OUTSIDE_TARGET:
             case UNKNOWN:
             default:
+                // ClipPilot swipe loop does not call handlePageState. If reached, UNKNOWN alone
+                // must not stop browsing on real feeds that lack chrome text.
+                if (!SwipeLoopPolicy.stopSessionForUnknownPage()
+                        && page.state == PageStateClassifier.State.UNKNOWN) {
+                    Diagnostics.info(this, "页面暂未识别为视频流，仍按目标应用前台继续浏览："
+                            + page.diagnostic);
+                    pageWaitChecks = 0;
+                    return true;
+                }
                 Diagnostics.error(this, "页面识别失败：" + page.diagnostic);
                 stopSession(getString(R.string.summary_page_unknown), false, true);
                 return false;
@@ -751,16 +749,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (!canAct()) {
             return;
         }
-        // ClipPilot does not gate swipe on content identity. Keep package bounds below.
-        // When targeting produced a stable id, refuse only a clear identity mismatch.
-        final String before = currentContentId();
-        if (runner.targetingEnabled()
-                && !analyzedContentId.isEmpty()
-                && !before.isEmpty()
-                && !before.equals(analyzedContentId)) {
-            stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
-            return;
-        }
+        // ClipPilot / SwipeLoopPolicy: only target-window bounds are required before swipe.
+        // Missing content identity must not stop the loop.
         Rect bounds = swipeBounds();
         if (bounds == null) {
             // The active window is no longer the target app: never swipe someone else's screen.
@@ -771,9 +761,6 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             stopSession(getString(R.string.summary_attempt_budget), false, true);
             return;
         }
-        final SessionRunner attemptedRunner = runner;
-        final int attemptedIndex = runner.activeIndex();
-        final long attemptEpoch = ++actionEpoch;
         final boolean countsAsMatch = runner.pendingSwipeCountsAsMatch();
         final boolean scanLimitAfterSwipe = runner.scanLimitReachedAfterSwipe();
         Path path = new Path();
@@ -786,31 +773,28 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
             @Override
             public void onCompleted(GestureDescription gestureDescription) {
-                if (!currentAttempt(attemptedRunner, attemptedIndex, attemptEpoch)) {
-                    return;
-                }
-                if (before.isEmpty()) {
-                    // No stable identity on real feeds: accept completed gesture while still on target.
-                    gestureInFlight = false;
-                    onSwipeCompleted(countsAsMatch, scanLimitAfterSwipe);
-                    return;
-                }
-                handler.postDelayed(() -> verifyTransition(attemptedRunner, attemptedIndex, attemptEpoch,
-                        before, countsAsMatch, scanLimitAfterSwipe, MAX_TRANSITION_CHECKS),
-                        TRANSITION_CHECK_MS);
+                gestureInFlight = false;
+                // ClipPilot / SwipeLoopPolicy: count immediately without content-switch proof.
+                onSwipeCompleted(countsAsMatch, scanLimitAfterSwipe);
             }
 
             @Override
             public void onCancelled(GestureDescription gestureDescription) {
-                if (!currentAttempt(attemptedRunner, attemptedIndex, attemptEpoch)) {
+                gestureInFlight = false;
+                if (runner == null || !SessionStore.isRunning(preferences)) {
                     return;
                 }
-                gestureInFlight = false;
                 if (!gestureCancellationRecorded) {
                     gestureCancellationRecorded = true;
-                    Diagnostics.error(AutoSwipeAccessibilityService.this, "系统取消了上滑手势，停止本次会话。");
+                    Diagnostics.error(AutoSwipeAccessibilityService.this,
+                            "系统取消了上滑手势。可能因目标应用切换、屏幕状态变化或厂商系统限制。");
                 }
-                stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
+                if (SwipeLoopPolicy.actionAfterGestureFailure()
+                        == SwipeLoopPolicy.GestureFailureAction.RESCHEDULE) {
+                    scheduleRandomSwipe();
+                } else {
+                    stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
+                }
             }
         }, handler);
         if (!dispatched) {
@@ -819,7 +803,12 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 Diagnostics.error(this,
                         "系统拒绝发送上滑手势（dispatchGesture=false）。请确认无障碍服务仍处于开启状态。");
             }
-            stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
+            if (SwipeLoopPolicy.actionAfterGestureFailure()
+                    == SwipeLoopPolicy.GestureFailureAction.RESCHEDULE) {
+                scheduleRandomSwipe();
+            } else {
+                stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
+            }
             return;
         }
         gestureInFlight = true;
@@ -830,63 +819,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         notifications.publish(preferences, progressMessage(R.string.phase_switching_video));
     }
 
-    private String currentContentId() {
-        if (runner == null) {
-            return "";
-        }
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        try {
-            if (!CommentWorkflow.isPackageRoot(root, runner.targetPackage())) {
-                return "";
-            }
-            PageStateClassifier.Result page =
-                    AccessibilityPageInspector.inspect(root, runner.targetPackage());
-            return page.hasStableContentId() ? page.contentId : "";
-        } finally {
-            ContentScanner.recycle(root);
-        }
-    }
 
-    private boolean currentAttempt(SessionRunner owner, int index, long epoch) {
-        return runner == owner && owner != null && owner.activeIndex() == index && actionEpoch == epoch
-                && gestureInFlight && targetInForeground && screenReady() && SessionStore.isRunning(preferences)
-                && SessionStore.startedAt(preferences) == owner.startedAt()
-                && !InteractionSession.isPaused(preferences);
-    }
 
-    private void verifyTransition(SessionRunner owner, int index, long epoch, String before,
-                                  boolean countsAsMatch, boolean scanLimitAfterSwipe, int remaining) {
-        if (!currentAttempt(owner, index, epoch)) {
-            return;
-        }
-        lastPageInspection = null;
-        lastPageInspectionAt = 0L;
-        PageStateClassifier.Result afterPage = inspectTargetPage();
-        String after = afterPage != null && afterPage.hasStableContentId() ? afterPage.contentId : "";
-        if (PageTransition.isConfirmed(before, after)) {
-            gestureInFlight = false;
-            onSwipeCompleted(countsAsMatch, scanLimitAfterSwipe);
-        } else if (remaining > 1 && afterPage != null
-                && (afterPage.state == PageStateClassifier.State.VIDEO_FEED
-                || afterPage.state == PageStateClassifier.State.LOADING
-                || afterPage.state == PageStateClassifier.State.NETWORK_ERROR)) {
-            Diagnostics.info(this, "上滑后页面仍在切换，继续第 "
-                    + (MAX_TRANSITION_CHECKS - remaining + 2) + " 次核验。");
-            handler.postDelayed(() -> verifyTransition(owner, index, epoch, before,
-                    countsAsMatch, scanLimitAfterSwipe, remaining - 1), TRANSITION_CHECK_MS);
-        } else if (afterPage != null && afterPage.isVideoFeed()) {
-            // Identity text often missing after swipe; feed chrome still present means stay browsing.
-            gestureInFlight = false;
-            Diagnostics.info(this, "上滑后仍在视频流，但缺少稳定内容身份，按浏览继续计数。");
-            onSwipeCompleted(countsAsMatch, scanLimitAfterSwipe);
-        } else {
-            gestureInFlight = false;
-            String reason = afterPage == null ? "页面检查结果为空"
-                    : afterPage.state + "：" + afterPage.diagnostic;
-            Diagnostics.error(this, "上滑后的页面切换未确认：" + reason);
-            stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
-        }
-    }
 
     /**
      * Swipe inside the target window's bounds (split screen, foldable outer display, navigation
