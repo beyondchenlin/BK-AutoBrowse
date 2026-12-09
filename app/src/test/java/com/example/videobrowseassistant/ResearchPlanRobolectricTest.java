@@ -37,7 +37,7 @@ public class ResearchPlanRobolectricTest {
         ((EditText) activity.findViewById(R.id.plan_terms)).setText("camera");
         assertEquals(0, ResearchPlan.load(activity.preferences()).total());
         activity.findViewById(R.id.plan_save).performClick();
-        assertEquals(MainActivity.Page.HOME, activity.currentPage());
+        assertEquals(MainActivity.Page.TASK, activity.currentPage());
         ResearchPlan saved = ResearchPlan.load(activity.preferences());
         assertEquals(14, saved.total());
         assertEquals(9, saved.quota(Platform.DOUYIN.packageName));

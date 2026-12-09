@@ -66,7 +66,9 @@ public class MainActivity extends Activity implements PageHost {
             if (!foreground) {
                 return;
             }
-            if (currentPage == Page.CHECK) {
+            if (currentPage == Page.HOME) {
+                homeCards.refreshAuthorization();
+            } else if (currentPage == Page.CHECK) {
                 pageProbePage.refreshIfChanged();
             } else if (currentPage == Page.INTERACTION) {
                 localResearchPage.expireReview();
@@ -82,6 +84,8 @@ public class MainActivity extends Activity implements PageHost {
     private TextView pageTitle;
     private ImageButton backButton;
     private HomeCards homeCards;
+    private final GuidedReviewSession guidedReview = new GuidedReviewSession();
+    private GuidedReviewCard guidedReviewCard;
     private ScrollView contentScroll;
     private ImageButton settingsButton;
     private Button[] navigationButtons;
@@ -137,6 +141,11 @@ public class MainActivity extends Activity implements PageHost {
         Diagnostics.initialize(this);
         if (savedInstanceState != null) {
             currentPage = pageFrom(savedInstanceState.getString(STATE_PAGE));
+            guidedReview.restore(savedInstanceState.getString("guided.plan"),
+                    savedInstanceState.getString("guided.include", ""),
+                    savedInstanceState.getString("guided.exclude", ""),
+                    savedInstanceState.getInt("guided.completed", -1),
+                    savedInstanceState.getString("guided.status"));
         }
         setContentView(buildContent());
         interactionPage.restoreState(savedInstanceState);
@@ -229,7 +238,8 @@ public class MainActivity extends Activity implements PageHost {
 
     private void scheduleReviewPulse() {
         mainHandler.removeCallbacks(reviewPulse);
-        if (foreground && (currentPage == Page.CHECK || currentPage == Page.INTERACTION)) {
+        if (foreground && (currentPage == Page.HOME
+                || currentPage == Page.CHECK || currentPage == Page.INTERACTION)) {
             mainHandler.post(reviewPulse);
         }
     }
@@ -239,6 +249,11 @@ public class MainActivity extends Activity implements PageHost {
         super.onSaveInstanceState(outState);
         outState.putString(STATE_PAGE, currentPage.name());
         interactionPage.saveState(outState);
+        outState.putString("guided.plan", guidedReview.encodePlan());
+        outState.putString("guided.include", guidedReview.includeTerms());
+        outState.putString("guided.exclude", guidedReview.excludeTerms());
+        outState.putInt("guided.completed", guidedReview.completed());
+        outState.putString("guided.status", guidedReview.status().name());
     }
 
     @Override
@@ -312,6 +327,7 @@ public class MainActivity extends Activity implements PageHost {
         homeCards = new HomeCards(this, this);
         statusCards = new StatusCards(this, this);
         taskPage = new TaskPage(this, this);
+        guidedReviewCard = new GuidedReviewCard(this, guidedReview);
         interactionPage = new InteractionPage(this, this);
         localResearchPage = new LocalResearchPage(this, this);
         runtimePage = new RuntimePage(this, this);
@@ -320,6 +336,7 @@ public class MainActivity extends Activity implements PageHost {
 
         root.addView(homeCards.card, ui.matchWrap(0));
         root.addView(statusCards.serviceCard, ui.matchWrap(12));
+        root.addView(guidedReviewCard.card, ui.matchWrap(0));
         root.addView(taskPage.settingsCard, ui.matchWrap(0));
         root.addView(localResearchPage.card, ui.matchWrap(0));
         root.addView(interactionPage.commentCard, ui.matchWrap(12));
@@ -389,7 +406,7 @@ public class MainActivity extends Activity implements PageHost {
         UiKit.setVisible(runtimePage.settingsCard, currentPage == Page.RUNTIME);
         UiKit.setVisible(pageProbePage.card, currentPage == Page.CHECK);
         UiKit.setVisible(runtimePage.diagnosticsCard, currentPage == Page.DIAGNOSTICS);
-        UiKit.setVisible(taskPage.settingsCard, currentPage == Page.TASK);
+        refreshGuidedVisibility();
         UiKit.setVisible(interactionPage.commentCard, currentPage == Page.INTERACTION);
         UiKit.setVisible(interactionPage.gateway.card, currentPage == Page.RUNTIME);
         UiKit.setVisible(localResearchPage.card, currentPage == Page.INTERACTION);
@@ -466,9 +483,10 @@ public class MainActivity extends Activity implements PageHost {
         }
         boolean serviceEnabled = isAccessibilityServiceEnabled();
         if (lastKnownServiceEnabled == null || lastKnownServiceEnabled != serviceEnabled) {
-            Diagnostics.info(this, serviceEnabled
-                    ? "无障碍服务状态：已开启。"
-                    : "无障碍服务状态：未开启。自动上滑无法执行，需在系统设置中手动开启服务。");
+            Diagnostics.info(this, !PreviewPlatformPolicy.hasApprovedResearchPlatform()
+                    ? "当前仅开放手动浏览及用户授权的只读检查；自动执行未开放。"
+                    : serviceEnabled ? "无障碍执行服务状态：已开启。"
+                    : "无障碍执行服务状态：未开启；请通过系统设置授权。");
             lastKnownServiceEnabled = serviceEnabled;
         }
         InteractionSession.clearExpired(preferences, System.currentTimeMillis());
@@ -481,6 +499,8 @@ public class MainActivity extends Activity implements PageHost {
         statsPage.refresh();
         statsPage.refreshProgress(taskPage);
         homeCards.refresh(taskPage);
+        guidedReviewCard.refresh();
+        refreshGuidedVisibility();
         UiKit.setVisible(statusCards.sessionCard, currentPage == Page.STATS
                 && SessionStore.isRunning(preferences));
     }
@@ -505,6 +525,91 @@ public class MainActivity extends Activity implements PageHost {
             }
         }
         return false;
+    }
+
+    private void refreshGuidedVisibility() {
+        UiKit.setVisible(guidedReviewCard.card, currentPage == Page.TASK
+                && guidedReview.status() != GuidedReviewSession.Status.IDLE);
+        UiKit.setVisible(taskPage.settingsCard, currentPage == Page.TASK
+                && !guidedReview.inProgress());
+    }
+
+    @Override
+    public boolean guidedReviewInProgress() {
+        return guidedReview.inProgress();
+    }
+
+    @Override
+    public void startOrShowGuidedReview() {
+        if (guidedReview.inProgress()) {
+            navigateTo(Page.TASK);
+            return;
+        }
+        if (SessionStore.isRunning(preferences) || startPendingNotificationPermission
+                || taskPage.hasUnsavedChanges() || taskPage.orderedSelectedPackages().isEmpty()) {
+            toast(R.string.guided_start_blocked, true);
+            return;
+        }
+        if (!guidedReview.start(taskPage.savedPlan(),
+                preferences.getString(ContentTargeting.KEY_INCLUDE_TERMS, ""),
+                preferences.getString(ContentTargeting.KEY_EXCLUDE_TERMS, ""))) {
+            toast(R.string.guided_start_blocked, true);
+            return;
+        }
+        navigateTo(Page.TASK);
+    }
+
+    void openGuidedCurrent() {
+        if (!guidedReview.active()) {
+            return;
+        }
+        pageProbePage.clear();
+        if (!launchPlatform(this, guidedReview.currentPackage())) {
+            guidedReview.pause();
+            refreshAll();
+        }
+    }
+
+    void checkGuidedCurrent() {
+        if (!guidedReview.active()) {
+            return;
+        }
+        String current = guidedReview.currentPackage();
+        navigateTo(Page.CHECK);
+        pageProbePage.selectPlatform(current);
+    }
+
+    void toggleGuidedPause() {
+        if (guidedReview.active()) {
+            guidedReview.pause();
+            pageProbePage.clear();
+        } else {
+            guidedReview.resume();
+        }
+        refreshAll();
+    }
+
+    void stopGuidedReview() {
+        if (guidedReview.stop()) {
+            pageProbePage.clear();
+            refreshAll();
+        }
+    }
+
+    void completeGuidedCurrent(String expected) {
+        if (guidedReview.completeCurrent(expected)) {
+            pageProbePage.clear();
+            refreshAll();
+        }
+    }
+
+    @Override
+    public void requestPageProbeAuthorization() {
+        if (ReadOnlyPageProbeService.STATE.isConnected()) {
+            navigateTo(Page.CHECK);
+        } else {
+            pageProbePage.showPermissionDisclosure();
+        }
     }
 
     @Override
@@ -607,6 +712,10 @@ public class MainActivity extends Activity implements PageHost {
      *                              a denial never leads to a second prompt for the same start.
      */
     private void startSession(boolean allowPermissionPrompt) {
+        if (guidedReview.inProgress()) {
+            navigateTo(Page.TASK);
+            return;
+        }
         if (taskPage.hasUnsavedChanges()) {
             toast(R.string.plan_save_before_start, false);
             return;

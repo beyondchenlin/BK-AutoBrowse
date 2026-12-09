@@ -26,4 +26,15 @@
     <item name="plan_targeting_switch" type="id" />
     <item name="session_pause_resume" type="id" />
     <item name="probe_screenshot_state" type="id" />
+    <item name="home_permission" type="id" />
+    <item name="home_configure" type="id" />
+    <item name="home_entry" type="id" />
+    <item name="plan_manual_open" type="id" />
+    <item name="guided_review_card" type="id" />
+    <item name="guided_status" type="id" />
+    <item name="guided_open" type="id" />
+    <item name="guided_check" type="id" />
+    <item name="guided_complete" type="id" />
+    <item name="guided_pause" type="id" />
+    <item name="guided_stop" type="id" />
 </resources>

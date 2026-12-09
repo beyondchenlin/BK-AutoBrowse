@@ -13,7 +13,11 @@ final class HomeCards {
     private final PageHost host;
     private final UiKit ui;
     private final Button start;
+    private final Button permission;
+    private final TextView permissionStatus;
+    private final TextView actionHint;
     private final TextView plan;
+    private TaskPage taskPage;
     private final TextView videos;
     private final TextView batches;
     private final TextView platforms;
@@ -22,6 +26,53 @@ final class HomeCards {
         this.host = host;
         ui = host.ui();
         card = ui.column();
+        LinearLayout guide = ui.card();
+        guide.addView(ui.sectionTitle(R.string.workflow_title), ui.matchWrap(0));
+        guide.addView(ui.hint(PreviewPlatformPolicy.hasApprovedResearchPlatform()
+                ? R.string.workflow_verified_mode : R.string.workflow_preview_mode), ui.matchWrap(8));
+        guide.addView(ui.sectionTitle(R.string.workflow_step_permission), ui.matchWrap(16));
+        permissionStatus = ui.text(R.string.probe_disconnected, 14, R.color.text_secondary);
+        guide.addView(permissionStatus, ui.matchWrap(6));
+        permission = ui.secondaryButton(R.string.probe_enable);
+        permission.setId(R.id.home_permission);
+        permission.setMinHeight(ui.dp(48));
+        permission.setOnClickListener(v -> host.requestPageProbeAuthorization());
+        guide.addView(permission, ui.matchWrap(8));
+        guide.addView(ui.hint(R.string.workflow_permission_help), ui.matchWrap(8));
+        guide.addView(ui.sectionTitle(R.string.workflow_step_plan), ui.matchWrap(16));
+        plan = ui.text("", 14, R.color.text_secondary);
+        guide.addView(plan, ui.matchWrap(6));
+        Button edit = ui.secondaryButton(R.string.clean_task_edit);
+        edit.setId(R.id.home_configure);
+        edit.setMinHeight(ui.dp(48));
+        edit.setOnClickListener(v -> host.navigateTo(MainActivity.Page.TASK));
+        guide.addView(edit, ui.matchWrap(8));
+        guide.addView(ui.sectionTitle(R.string.workflow_step_start), ui.matchWrap(16));
+        actionHint = ui.hint(R.string.workflow_choose_plan);
+        guide.addView(actionHint, ui.matchWrap(6));
+        start = ui.primaryButton(R.string.clean_browse_start);
+        start.setId(R.id.home_entry);
+        start.setMinHeight(ui.dp(54));
+        start.setOnClickListener(v -> {
+            if (SessionStore.isRunning(host.preferences())) {
+                host.stopSession();
+            } else if (host.guidedReviewInProgress()) {
+                host.navigateTo(MainActivity.Page.TASK);
+            } else if (taskPage != null && taskPage.automaticPlanApproved()) {
+                if (taskPage.hasUnsavedChanges() || taskPage.orderedSelectedPackages().isEmpty()) {
+                    host.navigateTo(MainActivity.Page.TASK);
+                } else {
+                    host.performPrimaryAction();
+                }
+            } else if (taskPage != null && taskPage.canStartGuidedReview()) {
+                host.startOrShowGuidedReview();
+            } else {
+                host.navigateTo(MainActivity.Page.TASK);
+            }
+        });
+        guide.addView(start, ui.matchWrap(8));
+        card.addView(guide, ui.matchWrap(0));
+
         LinearLayout shortcuts = ui.row();
         for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
             LinearLayout tile = ui.card();
@@ -38,27 +89,10 @@ final class HomeCards {
             LinearLayout.LayoutParams cell = ui.weighted(platform == Platform.REDNOTE ? 0 : 6);
             shortcuts.addView(tile, cell);
         }
-        card.addView(shortcuts, ui.matchWrap(0));
-
-        start = ui.primaryButton(R.string.clean_browse_start);
-        start.setMinHeight(ui.dp(54));
-        start.setOnClickListener(v -> {
-            if (SessionStore.isRunning(host.preferences())) {
-                host.stopSession();
-            } else {
-                host.navigateTo(MainActivity.Page.TASK);
-            }
-        });
-        card.addView(start, ui.matchWrap(24));
-
-        LinearLayout task = ui.card();
-        task.addView(ui.sectionTitle(R.string.clean_task), ui.matchWrap(0));
-        plan = ui.text("", 14, R.color.text_secondary);
-        task.addView(plan, ui.matchWrap(12));
-        Button edit = ui.secondaryButton(R.string.clean_task_edit);
-        edit.setOnClickListener(v -> host.navigateTo(MainActivity.Page.TASK));
-        task.addView(edit, ui.matchWrap(14));
-        card.addView(task, ui.matchWrap(24));
+        LinearLayout quick = ui.column();
+        quick.addView(ui.sectionTitle(R.string.clean_task), ui.matchWrap(0));
+        quick.addView(shortcuts, ui.matchWrap(8));
+        card.addView(quick, ui.matchWrap(16));
 
         LinearLayout summary = ui.card();
         LinearLayout header = ui.row();
@@ -93,13 +127,44 @@ final class HomeCards {
         return value;
     }
 
+    void refreshAuthorization() {
+        boolean connected = ReadOnlyPageProbeService.STATE.isConnected();
+        permissionStatus.setText(connected ? R.string.probe_connected : R.string.probe_disconnected);
+        permissionStatus.setTextColor(ui.color(connected ? R.color.status_ok_text : R.color.text_secondary));
+        permission.setText(connected ? R.string.clean_check : R.string.probe_enable);
+    }
+
     void refresh(TaskPage task) {
+        taskPage = task;
+        refreshAuthorization();
         TaskStatsStore.Snapshot data = TaskStatsStore.snapshot(host.preferences());
         videos.setText(String.valueOf(data.completedVideoTasks));
         batches.setText(String.valueOf(data.completedBatches));
         platforms.setText(String.valueOf(data.completedPlatformTasks));
         plan.setText(ui.string(R.string.clean_plan_summary, task.plannedPackages().size(), task.plannedTotal()));
-        start.setText(SessionStore.isRunning(host.preferences())
-                ? R.string.primary_stop : R.string.clean_browse_start);
+        boolean running = SessionStore.isRunning(host.preferences());
+        if (running) {
+            actionHint.setText(R.string.workflow_running_hint);
+            start.setText(R.string.primary_stop);
+        } else if (host.guidedReviewInProgress()) {
+            actionHint.setText(R.string.guided_home_in_progress);
+            start.setText(R.string.guided_view);
+        } else if (task.hasUnsavedChanges()) {
+            actionHint.setText(R.string.workflow_save_hint);
+            start.setText(R.string.clean_task_edit);
+        } else if (task.plannedPackages().isEmpty()) {
+            actionHint.setText(R.string.workflow_choose_plan);
+            start.setText(R.string.clean_browse_start);
+        } else if (task.automaticPlanApproved() && !task.orderedSelectedPackages().isEmpty()) {
+            actionHint.setText(R.string.workflow_verified_hint);
+            start.setText(host.isAccessibilityServiceEnabled()
+                    ? R.string.workflow_start_saved : R.string.action_enable_service);
+        } else if (task.canStartGuidedReview()) {
+            actionHint.setText(R.string.workflow_manual_hint);
+            start.setText(R.string.guided_start);
+        } else {
+            actionHint.setText(R.string.workflow_install_hint);
+            start.setText(R.string.clean_task_edit);
+        }
     }
 }

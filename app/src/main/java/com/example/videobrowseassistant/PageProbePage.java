@@ -169,6 +169,16 @@ final class PageProbePage {
         refresh();
     }
 
+    void selectPlatform(String packageName) {
+        for (int i = 0; i < platforms.length; i++) {
+            if (platforms[i].packageName.equals(packageName)) {
+                clear();
+                target.setSelection(i);
+                return;
+            }
+        }
+    }
+
     private TextView addResult(LinearLayout parent, int label) {
         LinearLayout row = ui.row();
         row.setMinimumHeight(ui.dp(48));
@@ -180,7 +190,7 @@ final class PageProbePage {
         return value;
     }
 
-    private void showPermissionDisclosure() {
+    void showPermissionDisclosure() {
         new AlertDialog.Builder(activity)
                 .setTitle(R.string.probe_enable)
                 .setMessage(R.string.probe_intro)

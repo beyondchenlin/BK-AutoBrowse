@@ -32,6 +32,15 @@ final class PreviewPlatformPolicy {
         return Readiness.UNSUPPORTED;
     }
 
+    static boolean hasApprovedResearchPlatform() {
+        for (Platform platform : researchPlatforms()) {
+            if (isAutomaticPageApproved(platform.packageName)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static boolean isAutomaticPageApproved(String packageName) {
         return readiness(packageName) == Readiness.VERIFIED;
     }

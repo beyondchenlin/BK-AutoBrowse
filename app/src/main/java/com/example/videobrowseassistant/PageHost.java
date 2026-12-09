@@ -22,6 +22,11 @@ interface PageHost {
 
     void openAccessibilitySettings();
 
+    void requestPageProbeAuthorization();
+
+    boolean guidedReviewInProgress();
+    void startOrShowGuidedReview();
+
     void openAppDetailsSettings();
 
     boolean areNotificationsEnabled();

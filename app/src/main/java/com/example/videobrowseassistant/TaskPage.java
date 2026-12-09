@@ -44,6 +44,8 @@ final class TaskPage {
     private boolean refreshingChecks;
     private TextView targetSummary;
     private Button primaryActionButton;
+    private Button manualOpenButton;
+    private TextView workflowHint;
     private Switch targetingSwitch;
     private EditText includeTermsInput;
     private EditText excludeTermsInput;
@@ -65,6 +67,12 @@ final class TaskPage {
 
     private LinearLayout buildSettingsCard() {
         LinearLayout page = ui.column();
+        LinearLayout intro = ui.card();
+        intro.addView(ui.sectionTitle(R.string.workflow_step_plan), ui.matchWrap(0));
+        intro.addView(ui.hint(R.string.workflow_plan_help), ui.matchWrap(8));
+        intro.addView(ui.hint(PreviewPlatformPolicy.hasApprovedResearchPlatform()
+                ? R.string.workflow_verified_mode : R.string.workflow_preview_mode), ui.matchWrap(6));
+        page.addView(intro, ui.matchWrap(0));
         LinearLayout card = ui.card();
         LinearLayout heading = ui.row();
         heading.addView(ui.sectionTitle(R.string.clean_platforms), ui.weighted());
@@ -120,7 +128,7 @@ final class TaskPage {
         targetSummary = ui.text(R.string.task_summary_loading, 13, R.color.text_secondary);
         targetSummary.setId(R.id.plan_summary);
         card.addView(targetSummary, ui.matchWrap(10));
-        page.addView(card, ui.matchWrap(0));
+        page.addView(card, ui.matchWrap(12));
 
         LinearLayout terms = ui.card();
         terms.addView(ui.sectionTitle(R.string.clean_keywords), ui.matchWrap(0));
@@ -142,24 +150,30 @@ final class TaskPage {
         interaction.addView(check, ui.matchWrap(10));
         page.addView(interaction, ui.matchWrap(12));
 
+        LinearLayout finish = ui.card();
+        finish.addView(ui.sectionTitle(R.string.workflow_step_start), ui.matchWrap(0));
+        saveButton = ui.primaryButton(R.string.workflow_save_plan);
+        saveButton.setId(R.id.plan_save);
+        saveButton.setMinHeight(ui.dp(52));
+        saveButton.setOnClickListener(v -> saveDraft());
+        finish.addView(saveButton, ui.matchWrap(12));
+        discardButton = ui.secondaryButton(R.string.plan_discard);
+        discardButton.setId(R.id.plan_discard);
+        discardButton.setOnClickListener(v -> discardDraft());
+        finish.addView(discardButton, ui.matchWrap(8));
+        workflowHint = ui.hint(R.string.workflow_choose_plan);
+        finish.addView(workflowHint, ui.matchWrap(12));
         primaryActionButton = ui.secondaryButton(R.string.primary_enable_service);
         primaryActionButton.setId(R.id.plan_start);
         primaryActionButton.setMinHeight(ui.dp(52));
         primaryActionButton.setOnClickListener(v -> host.performPrimaryAction());
-        page.addView(primaryActionButton, ui.matchWrap(16));
-        Button openFirst = ui.secondaryButton(R.string.action_open_first_platform);
-        openFirst.setMinHeight(ui.dp(48));
-        openFirst.setOnClickListener(v -> openFirstSelected());
-        page.addView(openFirst, ui.matchWrap(8));
-        saveButton = ui.primaryButton(R.string.clean_save);
-        saveButton.setId(R.id.plan_save);
-        saveButton.setMinHeight(ui.dp(52));
-        saveButton.setOnClickListener(v -> saveDraft());
-        page.addView(saveButton, ui.matchWrap(12));
-        discardButton = ui.secondaryButton(R.string.plan_discard);
-        discardButton.setId(R.id.plan_discard);
-        discardButton.setOnClickListener(v -> discardDraft());
-        page.addView(discardButton, ui.matchWrap(8));
+        finish.addView(primaryActionButton, ui.matchWrap(8));
+        manualOpenButton = ui.primaryButton(R.string.guided_start);
+        manualOpenButton.setId(R.id.plan_manual_open);
+        manualOpenButton.setMinHeight(ui.dp(48));
+        manualOpenButton.setOnClickListener(v -> host.startOrShowGuidedReview());
+        finish.addView(manualOpenButton, ui.matchWrap(8));
+        page.addView(finish, ui.matchWrap(16));
         return page;
     }
 
@@ -339,7 +353,7 @@ final class TaskPage {
         }
         savedPlan = draftPlan;
         host.toast(R.string.plan_saved, false);
-        host.navigateTo(MainActivity.Page.HOME);
+        host.refreshAll();
     }
 
     private void discardDraft() {
@@ -349,12 +363,13 @@ final class TaskPage {
         refresh();
     }
 
-    private void openFirstSelected() {
-        if (savedPlan.order().isEmpty()) {
-            host.toast(R.string.toast_select_platform_first, false);
-            return;
-        }
-        MainActivity.launchPlatform(activity, savedPlan.order().get(0));
+    boolean automaticPlanApproved() {
+        return PreviewPlatformPolicy.isAutomaticTaskApproved(savedPlan.order());
+    }
+
+    boolean canStartGuidedReview() {
+        return !SessionStore.isRunning(preferences) && !hasUnsavedChanges()
+                && !orderedSelectedPackages().isEmpty();
     }
 
     // ---- Refresh -----------------------------------------------------------------------------
@@ -431,7 +446,22 @@ final class TaskPage {
     private void refreshPrimaryAction() {
         ContentTargeting.Config targeting = ContentTargeting.savedConfig(preferences);
         int selectedCount = orderedSelectedPackages().size();
-        if (!SessionStore.isRunning(preferences)) {
+        boolean running = SessionStore.isRunning(preferences);
+        boolean automatic = automaticPlanApproved();
+        boolean showAutomatic = running || automatic;
+        UiKit.setVisible(primaryActionButton, showAutomatic);
+        UiKit.setVisible(manualOpenButton, !showAutomatic);
+        ui.setEnabledLook(manualOpenButton, !showAutomatic && canStartGuidedReview());
+        workflowHint.setText(running ? R.string.workflow_running_hint
+                : hasUnsavedChanges() ? R.string.workflow_save_hint
+                : savedPlan.order().isEmpty() ? R.string.workflow_choose_plan
+                : automatic ? R.string.workflow_verified_hint
+                : canStartGuidedReview() ? R.string.workflow_manual_hint : R.string.workflow_install_hint);
+        if (!showAutomatic) {
+            ui.setEnabledLook(primaryActionButton, false);
+            return;
+        }
+        if (!running) {
             int blocked = 0;
             if (hasUnsavedChanges()) {
                 blocked = R.string.plan_save_before_start;
