@@ -110,7 +110,12 @@ final class PageStateClassifier {
         }
 
         boolean isVideoFeed() {
-            return state == State.VIDEO_FEED && !contentId.isEmpty();
+            return state == State.VIDEO_FEED;
+        }
+
+        /** Stable identity is optional for browse continue; required only for transition proof. */
+        boolean hasStableContentId() {
+            return isVideoFeed() && !contentId.isEmpty();
         }
     }
 
@@ -158,15 +163,14 @@ final class PageStateClassifier {
         if (signals.commentControl && signals.editableNodes > 0) {
             return result(State.COMMENT_PANEL, diagnostic);
         }
-        if (signals.partial || signals.editableNodes > 0 || signals.scrollableNodes == 0
-                || !signals.commentControl || !signals.socialControl
-                || signals.contentId.isEmpty()) {
-            String reason = signals.partial ? "accessibility tree incomplete"
-                    : signals.editableNodes > 0 ? "unexpected editable control"
+        // ClipPilot auto-swipe does not require a content identity. Keep feed-chrome guards so
+        // login/security/profile/dialog pages still stop, but allow real feeds whose tree lacks
+        // title text or exact dual action labels.
+        boolean feedChrome = signals.commentControl || signals.socialControl || signals.playbackControl;
+        if (signals.editableNodes > 0 || signals.scrollableNodes == 0 || !feedChrome) {
+            String reason = signals.editableNodes > 0 ? "unexpected editable control"
                     : signals.scrollableNodes == 0 ? "no scrollable content container"
-                    : !signals.commentControl ? "comment control not exposed"
-                    : !signals.socialControl ? "social control not exposed"
-                    : "content identity unavailable";
+                    : "feed action controls not exposed";
             return new Result(State.UNKNOWN, Recovery.STOP, "", reason + "; " + diagnostic);
         }
         return new Result(State.VIDEO_FEED, Recovery.CONTINUE, signals.contentId, diagnostic);

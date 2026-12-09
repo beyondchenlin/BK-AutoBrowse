@@ -692,14 +692,16 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return;
         }
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        String identity = CommentWorkflow.isPackageRoot(root, runner.targetPackage())
-                ? PreviewPlatformPolicy.verifiedContentId(root, runner.targetPackage()) : "";
-        if (identity.isEmpty()) {
+        // ClipPilot scans text without requiring a content identity. Keep optional identity when
+        // available for later transition checks; never stop the session just because titles are empty.
+        String identity = "";
+        ContentScanner.Result scan = ContentScanner.Result.EMPTY;
+        if (CommentWorkflow.isPackageRoot(root, runner.targetPackage())) {
+            identity = PreviewPlatformPolicy.verifiedContentId(root, runner.targetPackage());
+            scan = ContentScanner.collect(root, ContentScanner.Limits.DEFAULT);
+        } else {
             ContentScanner.recycle(root);
-            stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
-            return;
         }
-        ContentScanner.Result scan = ContentScanner.collect(root, ContentScanner.Limits.DEFAULT);
         analyzedContentId = identity;
         SessionRunner.ContentOutcome outcome = runner.onContentAnalyzed(scan.text);
         persistRunner();
@@ -749,8 +751,13 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (!canAct()) {
             return;
         }
+        // ClipPilot does not gate swipe on content identity. Keep package bounds below.
+        // When targeting produced a stable id, refuse only a clear identity mismatch.
         final String before = currentContentId();
-        if (before.isEmpty() || (runner.targetingEnabled() && !before.equals(analyzedContentId))) {
+        if (runner.targetingEnabled()
+                && !analyzedContentId.isEmpty()
+                && !before.isEmpty()
+                && !before.equals(analyzedContentId)) {
             stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
             return;
         }
@@ -779,11 +786,18 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
             @Override
             public void onCompleted(GestureDescription gestureDescription) {
-                if (currentAttempt(attemptedRunner, attemptedIndex, attemptEpoch)) {
-                    handler.postDelayed(() -> verifyTransition(attemptedRunner, attemptedIndex, attemptEpoch,
-                            before, countsAsMatch, scanLimitAfterSwipe, MAX_TRANSITION_CHECKS),
-                            TRANSITION_CHECK_MS);
+                if (!currentAttempt(attemptedRunner, attemptedIndex, attemptEpoch)) {
+                    return;
                 }
+                if (before.isEmpty()) {
+                    // No stable identity on real feeds: accept completed gesture while still on target.
+                    gestureInFlight = false;
+                    onSwipeCompleted(countsAsMatch, scanLimitAfterSwipe);
+                    return;
+                }
+                handler.postDelayed(() -> verifyTransition(attemptedRunner, attemptedIndex, attemptEpoch,
+                        before, countsAsMatch, scanLimitAfterSwipe, MAX_TRANSITION_CHECKS),
+                        TRANSITION_CHECK_MS);
             }
 
             @Override
@@ -827,7 +841,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             }
             PageStateClassifier.Result page =
                     AccessibilityPageInspector.inspect(root, runner.targetPackage());
-            return page.isVideoFeed() ? page.contentId : "";
+            return page.hasStableContentId() ? page.contentId : "";
         } finally {
             ContentScanner.recycle(root);
         }
@@ -848,7 +862,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         lastPageInspection = null;
         lastPageInspectionAt = 0L;
         PageStateClassifier.Result afterPage = inspectTargetPage();
-        String after = afterPage != null && afterPage.isVideoFeed() ? afterPage.contentId : "";
+        String after = afterPage != null && afterPage.hasStableContentId() ? afterPage.contentId : "";
         if (PageTransition.isConfirmed(before, after)) {
             gestureInFlight = false;
             onSwipeCompleted(countsAsMatch, scanLimitAfterSwipe);
@@ -860,6 +874,11 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                     + (MAX_TRANSITION_CHECKS - remaining + 2) + " 次核验。");
             handler.postDelayed(() -> verifyTransition(owner, index, epoch, before,
                     countsAsMatch, scanLimitAfterSwipe, remaining - 1), TRANSITION_CHECK_MS);
+        } else if (afterPage != null && afterPage.isVideoFeed()) {
+            // Identity text often missing after swipe; feed chrome still present means stay browsing.
+            gestureInFlight = false;
+            Diagnostics.info(this, "上滑后仍在视频流，但缺少稳定内容身份，按浏览继续计数。");
+            onSwipeCompleted(countsAsMatch, scanLimitAfterSwipe);
         } else {
             gestureInFlight = false;
             String reason = afterPage == null ? "页面检查结果为空"

@@ -59,16 +59,38 @@ public class PageStateClassifierTest {
     }
 
     @Test
-    public void partialUnknownOrWrongPackageNeverAllowsGesture() {
-        assertEquals(PageStateClassifier.State.UNKNOWN,
-                PageStateClassifier.classify(signals(true, false, false, false, false,
-                        false, false, true, true, true, 0, "v")).state);
+    public void missingFeedChromeOrWrongPackageNeverAllowsGesture() {
+        // No feed chrome (comment/social/playback all false) stays UNKNOWN.
         assertEquals(PageStateClassifier.State.UNKNOWN,
                 PageStateClassifier.classify(signals(false, false, false, false, false,
-                        false, false, true, true, false, 0, "v")).state);
+                        false, false, false, false, false, 0, "v")).state);
+        // Social missing but comment present still counts as feed chrome.
+        assertEquals(PageStateClassifier.State.VIDEO_FEED,
+                PageStateClassifier.classify(signals(false, false, false, false, false,
+                        false, false, true, false, false, 0, "")).state);
         assertEquals(PageStateClassifier.State.OUTSIDE_TARGET,
                 PageStateClassifier.classify(new PageStateClassifier.Signals(false, true, false,
                         false, false, false, false, false, false, true, true, true, 0, 1, "v")).state);
+    }
+
+    @Test
+    public void missingContentIdentityStillAllowsFeedWhenChromePresent() {
+        PageStateClassifier.Result result = PageStateClassifier.classify(
+                signals(false, false, false, false, false, false, false,
+                        false, true, true, 0, ""));
+        assertEquals(PageStateClassifier.State.VIDEO_FEED, result.state);
+        assertEquals(PageStateClassifier.Recovery.CONTINUE, result.recovery);
+        assertTrue(result.isVideoFeed());
+        assertTrue(!result.hasStableContentId());
+    }
+
+    @Test
+    public void truncatedTreeWithFeedChromeStillAllowsBrowse() {
+        PageStateClassifier.Result result = PageStateClassifier.classify(
+                signals(true, false, false, false, false, false, false,
+                        true, false, true, 0, "video-1"));
+        assertEquals(PageStateClassifier.State.VIDEO_FEED, result.state);
+        assertTrue(result.hasStableContentId());
     }
 
     @Test
