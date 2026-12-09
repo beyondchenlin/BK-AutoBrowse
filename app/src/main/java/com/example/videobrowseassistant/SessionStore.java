@@ -58,6 +58,7 @@ final class SessionStore {
             editor.putString(SessionKeys.SESSION_RESEARCH_PLAN, plan.encode());
         }
         InteractionSession.clearEphemeral(editor);
+        EngagementSession.clearSessionCounts(editor);
         ContentTargeting.snapshotSession(editor, targeting, safeQuota);
         editor.apply();
         TaskStatsStore.startBatch(preferences, startedAt, queue.size());
@@ -90,6 +91,7 @@ final class SessionStore {
                 .remove(SessionKeys.COMPLETED_TASK_COUNT)
                 .remove(SessionKeys.SKIPPED_TASK_COUNT);
         InteractionSession.clearEphemeral(editor);
+        EngagementSession.clearSessionCounts(editor);
         ContentTargeting.clearSession(editor);
         if (!safeSummary.isEmpty()) {
             editor.putString(SessionKeys.SESSION_SUMMARY, safeSummary);

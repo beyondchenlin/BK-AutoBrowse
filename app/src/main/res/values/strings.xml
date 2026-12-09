@@ -100,7 +100,11 @@
     <string name="action_random_candidate">Pick one at random</string>
     <string name="action_resume_browsing">Resume browsing and clear temporary text</string>
     <string name="comment_generation_local_only">Suggestions are generated on this device unless you turn on the model gateway.</string>
-    <string name="comment_engagement_hint">Like and favorite automation stays locked to your own or authorized test apps; this version never runs it on third-party apps.</string>
+    <string name="comment_engagement_hint">During a session you start, the assistant can auto-like, auto-favorite, and auto-send a short comment on Douyin, Kuaishou, Bilibili and Xiaohongshu before each swipe. Turn each action off below if you do not want it.</string>
+    <string name="auto_like_switch">Auto-like before swipe</string>
+    <string name="auto_favorite_switch">Auto-favorite before swipe</string>
+    <string name="auto_comment_switch">Auto-send comment before swipe</string>
+    <string name="auto_engagement_intro">These three switches default on for internal tests. They only run after you tap start, and only on the four first-phase apps.</string>
     <string name="comment_candidate_row">%1$d. %2$s</string>
     <string name="comment_candidate_select_description">Prepare suggestion number %1$d</string>
     <string name="action_select_candidate">Select and prepare</string>
@@ -441,7 +445,7 @@
     <string name="workflow_preview_mode">Manual content research and one-time read-only inspection are available. Automatic tasks are unavailable; counts and keywords are research references.</string>
     <string name="workflow_verified_mode">Confirm permissions and the plan before starting. Unverified platforms are manual only.</string>
     <string name="workflow_step_permission">1. Enable the auto-swipe accessibility service</string>
-    <string name="workflow_permission_help">Open accessibility settings, choose BK Content Assistant accessibility service under installed services, turn it on, then return. Turning it on does not start browsing; you still start from the task page. The service only swipes and switches apps in your plan. It does not auto-like, auto-favorite, or send comments.</string>
+    <string name="workflow_permission_help">Open accessibility settings, choose BK Content Assistant accessibility service under installed services, turn it on, then return. Turning it on does not start browsing; you still start from the task page. After you start, it can swipe and, when enabled, auto-like, auto-favorite, or send a short comment on the four first-phase apps.</string>
     <string name="workflow_step_plan">2. Configure browsing plan</string>
     <string name="workflow_plan_help">Select platforms, set their counts, optionally enter include and exclude terms, then save.</string>
     <string name="workflow_step_start">3. Save and start research</string>
@@ -449,8 +453,8 @@
     <string name="workflow_save_hint">Save the changes first. Saving never starts a task automatically.</string>
     <string name="workflow_install_hint">Make sure every planned app is installed, or edit the plan.</string>
     <string name="workflow_manual_hint">Start your saved manual research plan and review each platform. No automatic scrolling, likes, or view counting.</string>
-    <string name="workflow_internal_test_mode">Release acceptance for Douyin, Kuaishou, Bilibili and Xiaohongshu is still pending. An internal test starts only when you tap start. Opening the app does not start browsing. No auto-like, auto-favorite, or sent comments.</string>
-    <string name="workflow_internal_test_hint">Plan saved. Swipes and app switches begin only after you tap start. Release acceptance is still pending. No auto-like, auto-favorite, or sent comments.</string>
+    <string name="workflow_internal_test_mode">Release acceptance for Douyin, Kuaishou, Bilibili and Xiaohongshu is still pending. An internal test starts only when you tap start. Opening the app does not start browsing. After start, auto-like / favorite / comment follow the Interaction toggles (on by default).</string>
+    <string name="workflow_internal_test_hint">Plan saved. Swipes and app switches begin only after you tap start. Release acceptance is still pending. Auto-like / favorite / comment follow the Interaction toggles.</string>
     <string name="workflow_verified_hint">Plan saved. Automatic execution is limited to approved platforms; permissions and settings are checked before start.</string>
     <string name="home_service_view_settings">View accessibility settings</string>
     <string name="workflow_running_hint">Task running. You can stop it at any time.</string>

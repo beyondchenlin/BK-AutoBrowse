@@ -46,6 +46,9 @@ final class InteractionPage {
     final LinearLayout commentCard;
     final GatewayCard gateway;
     private Switch commentSwitch;
+    private Switch autoLikeSwitch;
+    private Switch autoFavoriteSwitch;
+    private Switch autoCommentSwitch;
     private EditText keywordsInput;
     private EditText manualContextInput;
     private Spinner directionSpinner;
@@ -184,6 +187,34 @@ final class InteractionPage {
         card.addView(generationState, ui.matchWrap(10));
         candidatesContainer = ui.column();
         card.addView(candidatesContainer, ui.matchWrap(4));
+        card.addView(ui.hint(R.string.auto_engagement_intro), ui.matchWrap(12));
+        autoLikeSwitch = ui.toggle(R.string.auto_like_switch,
+                EngagementSession.isLikeEnabled(preferences));
+        autoLikeSwitch.setOnCheckedChangeListener((button, isChecked) -> {
+            if (restoringControls) {
+                return;
+            }
+            preferences.edit().putBoolean(EngagementSession.KEY_AUTO_LIKE_ENABLED, isChecked).apply();
+        });
+        card.addView(autoLikeSwitch, ui.matchWrap(8));
+        autoFavoriteSwitch = ui.toggle(R.string.auto_favorite_switch,
+                EngagementSession.isFavoriteEnabled(preferences));
+        autoFavoriteSwitch.setOnCheckedChangeListener((button, isChecked) -> {
+            if (restoringControls) {
+                return;
+            }
+            preferences.edit().putBoolean(EngagementSession.KEY_AUTO_FAVORITE_ENABLED, isChecked).apply();
+        });
+        card.addView(autoFavoriteSwitch, ui.matchWrap(8));
+        autoCommentSwitch = ui.toggle(R.string.auto_comment_switch,
+                EngagementSession.isCommentEnabled(preferences));
+        autoCommentSwitch.setOnCheckedChangeListener((button, isChecked) -> {
+            if (restoringControls) {
+                return;
+            }
+            preferences.edit().putBoolean(EngagementSession.KEY_AUTO_COMMENT_ENABLED, isChecked).apply();
+        });
+        card.addView(autoCommentSwitch, ui.matchWrap(8));
         card.addView(ui.hint(R.string.comment_engagement_hint), ui.matchWrap(12));
         return card;
     }
@@ -508,6 +539,18 @@ final class InteractionPage {
         boolean hasContext = InteractionSession.hasFreshContext(preferences, now);
         if (commentSwitch.isChecked() != enabled) {
             setChecked(commentSwitch, enabled);
+        }
+        if (autoLikeSwitch != null
+                && autoLikeSwitch.isChecked() != EngagementSession.isLikeEnabled(preferences)) {
+            setChecked(autoLikeSwitch, EngagementSession.isLikeEnabled(preferences));
+        }
+        if (autoFavoriteSwitch != null
+                && autoFavoriteSwitch.isChecked() != EngagementSession.isFavoriteEnabled(preferences)) {
+            setChecked(autoFavoriteSwitch, EngagementSession.isFavoriteEnabled(preferences));
+        }
+        if (autoCommentSwitch != null
+                && autoCommentSwitch.isChecked() != EngagementSession.isCommentEnabled(preferences)) {
+            setChecked(autoCommentSwitch, EngagementSession.isCommentEnabled(preferences));
         }
         if (hasContext) {
             captureState.setText(ui.string(R.string.comment_context_ready,

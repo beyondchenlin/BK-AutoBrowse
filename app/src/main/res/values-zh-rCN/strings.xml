@@ -100,7 +100,11 @@
     <string name="action_random_candidate">随机选择一条候选</string>
     <string name="action_resume_browsing">恢复浏览并清除短时内容</string>
     <string name="comment_generation_local_only">候选默认在本机生成；开启模型网关后才会联网。</string>
-    <string name="comment_engagement_hint">点赞、收藏自动化仍锁定在自有或已授权测试环境；第三方平台不会由本版本自动执行。</string>
+    <string name="comment_engagement_hint">你主动启动任务后，在抖音、快手、哔哩哔哩、小红书上滑前可自动点赞、收藏并发送一条短评论。不需要的话在下面关掉对应开关。</string>
+    <string name="auto_like_switch">上滑前自动点赞</string>
+    <string name="auto_favorite_switch">上滑前自动收藏</string>
+    <string name="auto_comment_switch">上滑前自动发评论</string>
+    <string name="auto_engagement_intro">内部测试默认打开这三项。只有你点启动后才会执行，且仅限首期四个应用。</string>
     <string name="comment_candidate_row">%1$d. %2$s</string>
     <string name="comment_candidate_select_description">选择第 %1$d 条候选并准备填入</string>
     <string name="action_select_candidate">选择并准备填入</string>
@@ -449,8 +453,8 @@
     <string name="workflow_save_hint">计划有未保存的修改，请先保存。保存不会自动启动。</string>
     <string name="workflow_install_hint">请确认所有计划平台已安装，返回配置即可调整。</string>
     <string name="workflow_manual_hint">已保存计划，可以开始手动研究任务，并逐个平台核对。不会自动翻页、点赞或统计观看量。</string>
-    <string name="workflow_internal_test_mode">抖音、快手、哔哩哔哩、小红书的发行验收尚未通过。内部测试可由你主动启动自动浏览；打开应用不会自动开始。不会自动点赞、收藏或发送评论。</string>
-    <string name="workflow_internal_test_hint">已保存计划。点启动后才会上滑和切换平台，发行验收仍未通过。不会自动点赞、收藏或发送评论。</string>
+    <string name="workflow_internal_test_mode">抖音、快手、哔哩哔哩、小红书的发行验收尚未通过。内部测试可由你主动启动自动浏览；打开应用不会自动开始。启动后的自动点赞/收藏/发评论跟随互动页开关（默认打开）。</string>
+    <string name="workflow_internal_test_hint">已保存计划。点启动后才会上滑和切换平台，发行验收仍未通过。自动点赞/收藏/发评论跟随互动页开关。</string>
     <string name="workflow_verified_hint">已保存计划。自动执行仅限已验收的平台，启动前检查权限与当前设置。</string>
     <string name="home_service_view_settings">查看无障碍设置</string>
     <string name="workflow_running_hint">任务正在运行，可随时停止。</string>

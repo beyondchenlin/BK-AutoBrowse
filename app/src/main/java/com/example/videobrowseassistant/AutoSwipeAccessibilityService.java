@@ -30,8 +30,9 @@ import java.util.Random;
  * <p>The auto-swipe loop follows {@link SwipeLoopPolicy}: target foreground is enough to schedule;
  * missing titles / UNKNOWN page classification do not stop the session; gesture cancel or dispatch
  * refusal reschedules instead of ending. Bookkeeping lives in {@link SessionRunner}; page reading
- * in {@link ContentScanner}; comment steps in {@link CommentWorkflow}; the notification in
- * {@link SessionNotifications}. Commands arrive through {@link SessionCommands}.</p>
+ * in {@link ContentScanner}; comment steps in {@link CommentWorkflow}; automated like / favorite /
+ * comment-send in {@link EngagementActions}; the notification in {@link SessionNotifications}.
+ * Commands arrive through {@link SessionCommands}.</p>
  */
 public class AutoSwipeAccessibilityService extends AccessibilityService
         implements SessionCommands.Handler, CommentWorkflow.Listener {
@@ -68,6 +69,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private int pageWaitChecks;
     private long lastPageInspectionAt;
     private PageStateClassifier.Result lastPageInspection;
+    private EngagementPlanner.Phase engagementPhase = EngagementPlanner.Phase.LIKE;
+    private boolean engagementScheduled;
+    private boolean engagementInFlight;
+    private static final long ENGAGEMENT_STEP_DELAY_MS = 900L;
 
     private final BroadcastReceiver screenOffReceiver = new BroadcastReceiver() {
         @Override
@@ -80,7 +85,12 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
     private final Runnable swipeRunnable = () -> {
         swipeScheduled = false;
-        dispatchSwipeIfAllowed();
+        beginEngagementOrSwipe();
+    };
+
+    private final Runnable engagementRunnable = () -> {
+        engagementScheduled = false;
+        runEngagementStep();
     };
 
     private final Runnable contentAnalysisRunnable = () -> {
@@ -295,6 +305,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         lastPageInspectionAt = 0L;
         runner = restored;
         swipeCount = 0;
+        engagementPhase = EngagementPlanner.Phase.LIKE;
+        engagementInFlight = false;
+        cancelPendingEngagement();
         targetInForeground = false;
         gestureInFlight = false;
         firstGestureRecorded = false;
@@ -387,10 +400,13 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return;
         }
         if (enteredTarget) {
+            engagementPhase = EngagementPlanner.Phase.LIKE;
+            engagementInFlight = false;
+            cancelPendingEngagement();
             notifications.publish(preferences, progressMessage(R.string.phase_in_foreground));
             if (runner.targetingEnabled()) {
                 Diagnostics.info(this, label + " 已在前台，正在等待当前页面文字用于本地内容定向。"
-                        + "命中后仍会随机等待 10–30 秒再上滑。");
+                        + "命中后仍会随机等待 10–30 秒再上滑；上滑前可自动点赞、收藏或发评论。");
             }
         }
         if (runner.targetingEnabled()) {
@@ -638,6 +654,20 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private void cancelPendingSwipe() {
         handler.removeCallbacks(swipeRunnable);
         swipeScheduled = false;
+        cancelPendingEngagement();
+    }
+
+    private void cancelPendingEngagement() {
+        handler.removeCallbacks(engagementRunnable);
+        engagementScheduled = false;
+    }
+
+    private void scheduleEngagementStep(long delayMs) {
+        if (!canAct() || engagementScheduled || gestureInFlight) {
+            return;
+        }
+        engagementScheduled = true;
+        handler.postDelayed(engagementRunnable, delayMs);
     }
 
     private void scheduleContentAnalysis(long delayMs) {
@@ -736,6 +766,125 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         }
     }
 
+    // ---- Engagement (like / favorite / comment-send) -----------------------------------------
+
+    private void beginEngagementOrSwipe() {
+        if (!canAct()) {
+            return;
+        }
+        engagementPhase = EngagementPlanner.Phase.LIKE;
+        engagementInFlight = false;
+        runEngagementStep();
+    }
+
+    private void runEngagementStep() {
+        if (!canAct() || gestureInFlight) {
+            return;
+        }
+        if (engagementPhase == EngagementPlanner.Phase.DONE) {
+            dispatchSwipeIfAllowed();
+            return;
+        }
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (!CommentWorkflow.isPackageRoot(root, runner.targetPackage())) {
+            ContentScanner.recycle(root);
+            onTargetLeft();
+            return;
+        }
+        EngagementActions.Scan scan = EngagementActions.scan(root, runner.targetPackage());
+        ContentScanner.recycle(root);
+        String draft = EngagementSession.resolveCommentDraft(preferences, System.currentTimeMillis(),
+                swipeCount);
+        EngagementPlanner.Snapshot snapshot = new EngagementPlanner.Snapshot(
+                SessionStore.isRunning(preferences),
+                InteractionSession.isPaused(preferences),
+                runner.targetPackage(),
+                getPackageName(),
+                EngagementSession.isLikeEnabled(preferences),
+                EngagementSession.isFavoriteEnabled(preferences),
+                EngagementSession.isCommentEnabled(preferences),
+                EngagementSession.likeCount(preferences),
+                EngagementSession.favoriteCount(preferences),
+                EngagementSession.commentCount(preferences),
+                EngagementSession.MAX_ACTIONS_PER_SESSION,
+                scan.like,
+                scan.favorite,
+                scan.hasCommentOpen,
+                scan.hasCommentSend,
+                scan.hasEditableInput,
+                scan.folderPickerVisible,
+                draft != null && !draft.isEmpty(),
+                engagementPhase);
+        EngagementPlanner.Step step = EngagementPlanner.decide(snapshot);
+        boolean acted = false;
+        switch (step) {
+            case CLICK_LIKE:
+                acted = EngagementActions.click(scan.likeNode);
+                if (acted) {
+                    EngagementSession.incrementLike(preferences);
+                    Diagnostics.info(this, "已自动点赞。");
+                }
+                break;
+            case CLICK_FAVORITE:
+                acted = EngagementActions.click(scan.favoriteNode);
+                if (acted) {
+                    EngagementSession.incrementFavorite(preferences);
+                    Diagnostics.info(this, "已自动收藏。");
+                }
+                break;
+            case CLICK_COMMENT_OPEN:
+                acted = EngagementActions.click(scan.commentOpenNode);
+                if (acted) {
+                    Diagnostics.info(this, "已打开评论输入。");
+                }
+                break;
+            case FILL_COMMENT:
+                acted = EngagementActions.fillEditable(scan.editableNode, draft);
+                if (acted) {
+                    Diagnostics.info(this, "已填入评论草稿，准备发送。");
+                }
+                break;
+            case CLICK_COMMENT_SEND:
+                acted = EngagementActions.click(scan.commentSendNode);
+                if (acted) {
+                    EngagementSession.incrementComment(preferences);
+                    Diagnostics.info(this, "已自动发送评论。");
+                }
+                break;
+            case SKIP_LIKE_ALREADY:
+            case SKIP_FAVORITE_ALREADY:
+            case SKIP_LIKE_MISSING:
+            case SKIP_FAVORITE_MISSING:
+            case SKIP_FAVORITE_FOLDER_AMBIGUOUS:
+            case SKIP_COMMENT_MISSING:
+                if (step == EngagementPlanner.Step.SKIP_FAVORITE_FOLDER_AMBIGUOUS) {
+                    Diagnostics.info(this, "收藏夹选择不唯一，已跳过自动收藏。");
+                }
+                break;
+            case BLOCKED:
+            case PROCEED_SWIPE:
+            default:
+                scan.recycleOwned();
+                engagementPhase = EngagementPlanner.Phase.DONE;
+                dispatchSwipeIfAllowed();
+                return;
+        }
+        if (acted) {
+            engagementPhase = EngagementPlanner.advanceAfterAction(engagementPhase, step);
+            engagementInFlight = false;
+            scan.recycleOwned();
+            scheduleEngagementStep(ENGAGEMENT_STEP_DELAY_MS);
+            return;
+        }
+        engagementPhase = EngagementPlanner.advanceAfterSkip(engagementPhase);
+        scan.recycleOwned();
+        if (engagementPhase == EngagementPlanner.Phase.DONE) {
+            dispatchSwipeIfAllowed();
+        } else {
+            scheduleEngagementStep(120L);
+        }
+    }
+
     // ---- Gestures ----------------------------------------------------------------------------
 
     private void dispatchSwipeIfAllowed() {
@@ -746,7 +895,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             stopSession(getString(R.string.summary_expired), false, true);
             return;
         }
-        if (!canAct()) {
+        if (!canAct() || engagementScheduled) {
             return;
         }
         // ClipPilot / SwipeLoopPolicy: only target-window bounds are required before swipe.
@@ -849,6 +998,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return;
         }
         swipeCount++;
+        engagementPhase = EngagementPlanner.Phase.LIKE;
+        engagementInFlight = false;
+        cancelPendingEngagement();
         analyzedContentId = "";
         lastPageInspection = null;
         lastPageInspectionAt = 0L;
@@ -978,6 +1130,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         targetInForeground = false;
         gestureInFlight = false;
         swipeCount = 0;
+        engagementPhase = EngagementPlanner.Phase.LIKE;
+        engagementInFlight = false;
         applyEventTypes(false);
         releaseScreenWakeLock();
     }
