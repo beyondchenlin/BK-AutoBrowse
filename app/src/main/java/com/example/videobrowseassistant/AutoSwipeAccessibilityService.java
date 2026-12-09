@@ -18,7 +18,10 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Random;
 
@@ -121,8 +124,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (runner == null
                 || !SessionStore.isRunning(preferences)
                 || InteractionSession.isPaused(preferences)
-                || !targetInForeground
-                || gestureInFlight) {
+                || !targetInForeground) {
             return;
         }
         long idleMs = android.os.SystemClock.elapsedRealtime() - lastProgressAtElapsedMs;
@@ -401,6 +403,15 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             if (targetInForeground && isTargetWindowActive()) {
                 return;
             }
+            // Input method / overlay windows can take "active" status while the target app is
+            // still visible underneath. Only treat this as leaving when no target app window
+            // remains in the interactive window list (the user really left).
+            if (isTargetApplicationWindowPresent()) {
+                if (!targetInForeground) {
+                    onTargetEvent();
+                }
+                return;
+            }
             onTargetLeft();
         }
         // Content-change events from other packages (IME, overlays, other accessibility windows)
@@ -410,12 +421,14 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private void onTargetEvent() {
         // ClipPilot: target app in foreground is enough. Do not gate on page classification /
         // content identity — real feeds often lack comment/like/title chrome (UNKNOWN).
-        if (gestureInFlight) {
-            return;
-        }
         boolean enteredTarget = !targetInForeground;
         targetInForeground = true;
         cancelAppSwitchTimeout();
+        if (gestureInFlight) {
+            // Foreground is recorded and the switch timeout cancelled above; do not schedule
+            // another swipe while the current gesture is still running. Its callback continues.
+            return;
+        }
         String label = Platform.labelFor(runner.targetPackage());
         if (InteractionSession.isPaused(preferences)) {
             cancelPendingSwipe();
@@ -496,7 +509,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (lastPageInspection != null && now - lastPageInspectionAt < 600L) {
             return lastPageInspection;
         }
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = obtainTargetApplicationRoot();
         try {
             lastPageInspection = AccessibilityPageInspector.inspect(root, runner.targetPackage());
             lastPageInspectionAt = now;
@@ -637,6 +650,87 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     /**
+     * True when the target app is still on screen: either it owns the active root, or the
+     * interactive window list still contains an application window of the target package even
+     * though the input method or an overlay is currently active. False only when the target app
+     * window is gone (the user really left, or another app is in front).
+     */
+    private boolean isTargetApplicationWindowPresent() {
+        if (runner == null) {
+            return false;
+        }
+        boolean activeRootIsTarget = isTargetWindowActive();
+        if (activeRootIsTarget) {
+            return true;
+        }
+        List<AccessibilityWindowInfo> windows = interactiveWindows();
+        List<TargetWindowPresence.WindowDescriptor> descriptors = describeWindows(windows);
+        return TargetWindowPresence.isTargetPresent(
+                runner.targetPackage(), false, !descriptors.isEmpty(), descriptors);
+    }
+
+    private List<AccessibilityWindowInfo> interactiveWindows() {
+        try {
+            List<AccessibilityWindowInfo> windows = getWindows();
+            return windows == null ? new ArrayList<>() : windows;
+        } catch (RuntimeException unavailable) {
+            return new ArrayList<>();
+        }
+    }
+
+    private static List<TargetWindowPresence.WindowDescriptor> describeWindows(
+            List<AccessibilityWindowInfo> windows) {
+        List<TargetWindowPresence.WindowDescriptor> descriptors = new ArrayList<>();
+        Rect bounds = new Rect();
+        for (AccessibilityWindowInfo window : windows) {
+            if (window == null) {
+                descriptors.add(null);
+                continue;
+            }
+            AccessibilityNodeInfo root = window.getRoot();
+            String packageName = root == null || root.getPackageName() == null
+                    ? "" : root.getPackageName().toString();
+            ContentScanner.recycle(root);
+            window.getBoundsInScreen(bounds);
+            descriptors.add(new TargetWindowPresence.WindowDescriptor(
+                    packageName, window.getType(), bounds.width(), bounds.height()));
+        }
+        return descriptors;
+    }
+
+    /**
+     * Returns the root of the target app's own window, owned by the caller. Prefers the active
+     * root when it belongs to the target; otherwise looks for the largest {@code TYPE_APPLICATION}
+     * window of the target package in the interactive window list, so an input-method window is
+     * never used for engagement scanning or swipe bounds. Returns {@code null} when the target
+     * app has no window on screen.
+     */
+    private AccessibilityNodeInfo obtainTargetApplicationRoot() {
+        if (runner == null) {
+            return null;
+        }
+        String targetPackage = runner.targetPackage();
+        AccessibilityNodeInfo active = getRootInActiveWindow();
+        if (CommentWorkflow.isPackageRoot(active, targetPackage)) {
+            return active;
+        }
+        ContentScanner.recycle(active);
+        List<AccessibilityWindowInfo> windows = interactiveWindows();
+        int index = TargetWindowPresence.indexOfLargestTargetApplicationWindow(
+                targetPackage, describeWindows(windows));
+        if (index < 0) {
+            return null;
+        }
+        AccessibilityWindowInfo window = windows.get(index);
+        AccessibilityNodeInfo root = window == null ? null : window.getRoot();
+        if (!CommentWorkflow.isPackageRoot(root, targetPackage)) {
+            ContentScanner.recycle(root);
+            return null;
+        }
+        return root;
+    }
+
+    /**
      * Content-change events are only needed while a session runs; when idle the service listens
      * to window-state changes alone, which keeps it from waking up for every UI update in every
      * app. Package filtering is not used because leaving the target is detected through events
@@ -751,16 +845,14 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (!canAct() || !runner.needsContentDecision()) {
             return;
         }
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = obtainTargetApplicationRoot();
         // ClipPilot scans text without requiring a content identity. Keep optional identity when
         // available for later transition checks; never stop the session just because titles are empty.
         String identity = "";
         ContentScanner.Result scan = ContentScanner.Result.EMPTY;
-        if (CommentWorkflow.isPackageRoot(root, runner.targetPackage())) {
+        if (root != null) {
             identity = PreviewPlatformPolicy.verifiedContentId(root, runner.targetPackage());
             scan = ContentScanner.collect(root, ContentScanner.Limits.DEFAULT);
-        } else {
-            ContentScanner.recycle(root);
         }
         analyzedContentId = identity;
         SessionRunner.ContentOutcome outcome = runner.onContentAnalyzed(scan.text);
@@ -817,9 +909,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             dispatchSwipeIfAllowed();
             return;
         }
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (!CommentWorkflow.isPackageRoot(root, runner.targetPackage())) {
-            ContentScanner.recycle(root);
+        AccessibilityNodeInfo root = obtainTargetApplicationRoot();
+        if (root == null) {
+            // No target application window on screen: the user really left the target app.
             onTargetLeft();
             return;
         }
@@ -951,9 +1043,14 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         GestureDescription gesture = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(path, 0L, 420L))
                 .build();
+        final long gestureEpoch = actionEpoch;
         boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
             @Override
             public void onCompleted(GestureDescription gestureDescription) {
+                if (gestureEpoch != actionEpoch) {
+                    // Stale callback from before a platform switch / leave / stop: never count it.
+                    return;
+                }
                 gestureInFlight = false;
                 // ClipPilot / SwipeLoopPolicy: count immediately without content-switch proof.
                 onSwipeCompleted(countsAsMatch, scanLimitAfterSwipe);
@@ -961,6 +1058,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
             @Override
             public void onCancelled(GestureDescription gestureDescription) {
+                if (gestureEpoch != actionEpoch) {
+                    return;
+                }
                 gestureInFlight = false;
                 if (runner == null || !SessionStore.isRunning(preferences)) {
                     return;
@@ -998,9 +1098,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
      * bars). Returns {@code null} when the active window does not belong to the target app.
      */
     private Rect swipeBounds() {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (!CommentWorkflow.isPackageRoot(root, runner.targetPackage())) {
-            ContentScanner.recycle(root);
+        AccessibilityNodeInfo root = obtainTargetApplicationRoot();
+        if (root == null) {
             return null;
         }
         Rect bounds = new Rect();
