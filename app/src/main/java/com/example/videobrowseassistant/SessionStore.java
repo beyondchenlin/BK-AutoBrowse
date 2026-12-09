@@ -49,6 +49,9 @@ final class SessionStore {
                 .putInt(SessionKeys.ACTIVE_TASK_VIDEO_COUNT, 0)
                 .putInt(SessionKeys.COMPLETED_TASK_COUNT, 0)
                 .putInt(SessionKeys.SKIPPED_TASK_COUNT, 0)
+                .putString(SessionKeys.SESSION_PENDING_REVISITS, "")
+                .putString(SessionKeys.SESSION_REVISIT_USED, "")
+                .putString(SessionKeys.SESSION_SETTLED_INDICES, "")
                 .putString(SessionKeys.SESSION_SUMMARY, summary == null ? "" : summary)
                 .putLong(SessionKeys.SESSION_STARTED_AT, startedAt)
                 .putBoolean(SessionKeys.SESSION_RUNNING, true);
@@ -89,7 +92,10 @@ final class SessionStore {
                 .remove(SessionKeys.ACTIVE_TASK_INDEX)
                 .remove(SessionKeys.ACTIVE_TASK_VIDEO_COUNT)
                 .remove(SessionKeys.COMPLETED_TASK_COUNT)
-                .remove(SessionKeys.SKIPPED_TASK_COUNT);
+                .remove(SessionKeys.SKIPPED_TASK_COUNT)
+                .remove(SessionKeys.SESSION_PENDING_REVISITS)
+                .remove(SessionKeys.SESSION_REVISIT_USED)
+                .remove(SessionKeys.SESSION_SETTLED_INDICES);
         InteractionSession.clearEphemeral(editor);
         EngagementSession.clearSessionCounts(editor);
         ContentTargeting.clearSession(editor);

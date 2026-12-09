@@ -30,10 +30,20 @@ final class SessionKeys {
     static final String COMPLETED_TASK_COUNT = "completed_task_count";
     static final String SKIPPED_TASK_COUNT = "skipped_task_count";
     static final String SESSION_SUMMARY = "session_summary";
+    /** Queued platforms waiting for one revisit after an anomaly: "index:videos,index:videos". */
+    static final String SESSION_PENDING_REVISITS = "session_pending_revisits";
+    /** Queue indices that already consumed their single revisit chance. */
+    static final String SESSION_REVISIT_USED = "session_revisit_used";
+    /** Queue indices that completed or were finally skipped. */
+    static final String SESSION_SETTLED_INDICES = "session_settled_indices";
 
     static final int DEFAULT_VIDEOS_PER_APP = 5;
     static final int MAX_GESTURE_ATTEMPTS = 100;
     static final long MAX_SESSION_MS = 30L * 60L * 1000L;
+    /** Target in foreground with no completed swipe for this long counts as stuck. */
+    static final long NO_PROGRESS_TIMEOUT_MS = 90L * 1000L;
+    /** Consecutive gesture cancel/dispatch failures before treating the platform as stuck. */
+    static final int MAX_CONSECUTIVE_GESTURE_FAILURES = 3;
 
     private SessionKeys() {
     }

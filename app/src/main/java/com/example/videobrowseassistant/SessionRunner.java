@@ -5,12 +5,13 @@ import android.content.SharedPreferences;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
 
 /**
  * Pure bookkeeping for one running multi-platform session: queue position, per-platform quota,
- * completed/skipped counts and content-targeting scan counters.
+ * completed/skipped counts, content-targeting scan counters, and exception-revisit deferrals.
  *
  * <p>The accessibility service owns timers, gestures and app launches; it feeds events into this
  * class and acts on the returned outcome. Keeping the decisions here makes the state machine
@@ -35,6 +36,28 @@ final class SessionRunner {
         SKIP_SCAN_LIMIT,
         /** Too many consecutive misses for this platform. */
         SKIP_MISS_LIMIT
+    }
+
+    /** How an anomaly on the active platform was handled. */
+    enum ExceptionDisposition {
+        /** Parked with progress; switched to another unfinished platform. */
+        DEFERRED_SWITCH,
+        /** Parked with progress; no other platform, so reopen this one once. */
+        DEFERRED_REOPEN_SELF,
+        /** Already used the one revisit; finally skipped and switched onward. */
+        FINAL_SKIP_SWITCH,
+        /** Already used the one revisit; finally skipped and the batch has nothing left. */
+        FINAL_SKIP_FINISH
+    }
+
+    private static final class PendingRevisit {
+        final int index;
+        final int savedVideos;
+
+        PendingRevisit(int index, int savedVideos) {
+            this.index = index;
+            this.savedVideos = Math.max(0, savedVideos);
+        }
     }
 
     private final List<String> queue;
@@ -62,6 +85,12 @@ final class SessionRunner {
     private boolean scanLimitReachedAfterSwipe;
     private ContentTargeting.Decision lastDecision;
     private String pendingFingerprint = "";
+
+    private final LinkedList<PendingRevisit> pendingRevisits = new LinkedList<>();
+    private final LinkedHashSet<Integer> revisitUsed = new LinkedHashSet<>();
+    private final LinkedHashSet<Integer> settledIndices = new LinkedHashSet<>();
+    private String lastTransitionDiagnostic = "";
+    private ExceptionDisposition lastExceptionDisposition;
 
     SessionRunner(List<String> queue, long startedAt, int quota, int activeIndex, int activeVideos,
                   int completedPlatforms, int skippedPlatforms, ContentTargeting.Config targeting,
@@ -121,7 +150,55 @@ final class SessionRunner {
             runner.totalScans = Math.max(0,
                     preferences.getInt(ContentTargeting.KEY_TOTAL_SCANS, 0));
         }
+        if (!runner.restoreRevisitState(preferences)) {
+            return null;
+        }
         return runner;
+    }
+
+    private boolean restoreRevisitState(SharedPreferences preferences) {
+        LinkedHashSet<Integer> settled = parseIndexSet(
+                preferences.getString(SessionKeys.SESSION_SETTLED_INDICES, ""));
+        LinkedHashSet<Integer> used = parseIndexSet(
+                preferences.getString(SessionKeys.SESSION_REVISIT_USED, ""));
+        LinkedList<PendingRevisit> pending = parsePending(
+                preferences.getString(SessionKeys.SESSION_PENDING_REVISITS, ""));
+        if (settled == null || used == null || pending == null) {
+            return false;
+        }
+        // Legacy snapshots without settled keys: everything before the active index is settled.
+        if (!preferences.contains(SessionKeys.SESSION_SETTLED_INDICES)
+                && !preferences.contains(SessionKeys.SESSION_PENDING_REVISITS)
+                && !preferences.contains(SessionKeys.SESSION_REVISIT_USED)) {
+            for (int i = 0; i < activeIndex; i++) {
+                settled.add(i);
+            }
+        }
+        if (settled.contains(activeIndex)) {
+            return false;
+        }
+        for (Integer settledIndex : settled) {
+            if (settledIndex >= queue.size()) {
+                return false;
+            }
+        }
+        for (Integer usedIndex : used) {
+            if (usedIndex >= queue.size()) {
+                return false;
+            }
+        }
+        for (PendingRevisit item : pending) {
+            if (item.index >= queue.size() || settled.contains(item.index) || item.index == activeIndex) {
+                return false;
+            }
+        }
+        settledIndices.clear();
+        settledIndices.addAll(settled);
+        revisitUsed.clear();
+        revisitUsed.addAll(used);
+        pendingRevisits.clear();
+        pendingRevisits.addAll(pending);
+        return true;
     }
 
     // ---- Content targeting -------------------------------------------------------------------
@@ -239,38 +316,177 @@ final class SessionRunner {
     }
 
     /**
-     * Finishes the active platform and moves to the next one.
+     * Finishes the active platform (completed or planned skip) and moves to the next one.
+     * Planned skips (content scan/miss limits) never enter the revisit queue.
      *
      * @return {@code true} when another platform follows; {@code false} when the batch is over.
      */
     boolean advance(boolean skipped) {
         resetVideoDecision();
+        int leaving = activeIndex;
+        String leavingLabel = packageLabel(leaving);
         if (skipped) {
             skippedPlatforms++;
+            lastTransitionDiagnostic = leavingLabel + " 按计划跳过（内容定向上限等），不进入待回头列表。";
         } else {
             completedPlatforms++;
+            lastTransitionDiagnostic = leavingLabel + " 已完成配额 " + activeVideos + "/" + quota + "。";
         }
-        if (activeIndex + 1 >= queue.size()) {
+        settledIndices.add(leaving);
+        removePendingForIndex(leaving);
+        // After a normal finish or planned skip, revisit deferred platforms before later ones.
+        return activateNext(leaving, true);
+    }
+
+    /**
+     * Handles a platform anomaly: launch failure, switch timeout, or no-progress stuck state.
+     * Parks the platform for one later revisit when it has not used that chance yet; otherwise
+     * marks it finally skipped. Progress ({@code activeVideos}) is preserved across the deferral.
+     *
+     * @return {@code true} when another platform (or a reopen) should be launched.
+     */
+    boolean onException(String reason) {
+        resetVideoDecision();
+        int leaving = activeIndex;
+        String leavingLabel = packageLabel(leaving);
+        String safeReason = reason == null || reason.isEmpty() ? "未知异常" : reason;
+        if (revisitUsed.contains(leaving)) {
+            skippedPlatforms++;
+            settledIndices.add(leaving);
+            removePendingForIndex(leaving);
+            boolean hasNext = activateNext(leaving, true);
+            lastExceptionDisposition = hasNext
+                    ? ExceptionDisposition.FINAL_SKIP_SWITCH
+                    : ExceptionDisposition.FINAL_SKIP_FINISH;
+            lastTransitionDiagnostic = leavingLabel + " 回头后再次异常（" + safeReason
+                    + "），记为最终跳过"
+                    + (hasNext ? "，继续 " + packageLabel(activeIndex) + "。" : "，本轮结束。");
+            return hasNext;
+        }
+        pendingRevisits.addLast(new PendingRevisit(leaving, activeVideos));
+        // Just deferred: try another unfinished platform first; only reopen self when none remain.
+        boolean hasNext = activateNext(leaving, false);
+        if (!hasNext) {
+            // activateNext should always reopen a sole deferred platform; keep a safe fallback.
+            lastExceptionDisposition = ExceptionDisposition.FINAL_SKIP_FINISH;
+            lastTransitionDiagnostic = leavingLabel + " 异常（" + safeReason
+                    + "）后无法继续，本轮结束。";
             return false;
         }
-        activeIndex++;
+        if (activeIndex == leaving) {
+            lastExceptionDisposition = ExceptionDisposition.DEFERRED_REOPEN_SELF;
+            lastTransitionDiagnostic = leavingLabel + " 异常（" + safeReason + "），队列无其他平台，"
+                    + "重新打开自身并从第 " + (activeVideos + 1) + " 条接着做（已完成 "
+                    + activeVideos + "/" + quota + "）。";
+        } else {
+            lastExceptionDisposition = ExceptionDisposition.DEFERRED_SWITCH;
+            lastTransitionDiagnostic = leavingLabel + " 异常（" + safeReason + "），已保存进度 "
+                    + activeVideos + "/" + quota + " 并待回头；先切换到 "
+                    + packageLabel(activeIndex) + "。";
+        }
+        return true;
+    }
+
+    /**
+     * @param preferPending when true (after complete / planned skip / final skip), drain the
+     *                      revisit queue before later original-queue platforms; when false (just
+     *                      deferred by exception), keep going forward so the deferred app waits.
+     */
+    private boolean activateNext(int leavingIndex, boolean preferPending) {
+        if (preferPending && !pendingRevisits.isEmpty()) {
+            PendingRevisit revisit = pendingRevisits.removeFirst();
+            switchToRevisit(revisit);
+            return true;
+        }
+        int forward = findNextForward(leavingIndex);
+        if (forward >= 0) {
+            switchToFresh(forward);
+            return true;
+        }
+        if (!pendingRevisits.isEmpty()) {
+            PendingRevisit revisit = pendingRevisits.removeFirst();
+            switchToRevisit(revisit);
+            return true;
+        }
+        return false;
+    }
+
+    private int findNextForward(int afterIndex) {
+        for (int i = afterIndex + 1; i < queue.size(); i++) {
+            if (settledIndices.contains(i) || isPendingIndex(i)) {
+                continue;
+            }
+            return i;
+        }
+        return -1;
+    }
+
+    private boolean isPendingIndex(int index) {
+        for (PendingRevisit item : pendingRevisits) {
+            if (item.index == index) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void removePendingForIndex(int index) {
+        pendingRevisits.removeIf(item -> item.index == index);
+    }
+
+    private void switchToFresh(int index) {
+        activeIndex = index;
+        applyQuotaForActive();
+        activeVideos = 0;
+        resetPlatformCounters();
+    }
+
+    private void switchToRevisit(PendingRevisit revisit) {
+        activeIndex = revisit.index;
+        applyQuotaForActive();
+        activeVideos = Math.max(0, Math.min(quota, revisit.savedVideos));
+        revisitUsed.add(revisit.index);
+        resetPlatformCounters();
+        lastTransitionDiagnostic = (lastTransitionDiagnostic.isEmpty() ? "" : lastTransitionDiagnostic + " ")
+                + "回头打开 " + packageLabel(activeIndex) + "，从第 " + (activeVideos + 1)
+                + " 条接着做（已完成 " + activeVideos + "/" + quota + "）。";
+    }
+
+    private void applyQuotaForActive() {
         if (frozenPlan != null) {
             quota = frozenPlan.quota(targetPackage());
             maxScans = targetingEnabled ? ContentTargeting.maxScansForQuota(quota) : 0;
         }
-        activeVideos = 0;
+    }
+
+    private void resetPlatformCounters() {
         scans = 0;
         noMatches = 0;
         excluded = 0;
         unknown = 0;
         consecutiveMisses = 0;
         seenFingerprints.clear();
-        return true;
+        resetVideoDecision();
+    }
+
+    private String packageLabel(int index) {
+        if (index < 0 || index >= queue.size()) {
+            return "未知平台";
+        }
+        return Platform.labelFor(queue.get(index));
     }
 
     /** A batch counts as normally completed only when no platform was skipped. */
     boolean finishedNormally() {
         return skippedPlatforms == 0;
+    }
+
+    String lastTransitionDiagnostic() {
+        return lastTransitionDiagnostic;
+    }
+
+    ExceptionDisposition lastExceptionDisposition() {
+        return lastExceptionDisposition;
     }
 
     /** Writes the progress that the UI and a reconnecting service read back. */
@@ -280,7 +496,10 @@ final class SessionRunner {
                 .putInt(SessionKeys.ACTIVE_TASK_VIDEO_COUNT, activeVideos)
                 .putInt(SessionKeys.COMPLETED_TASK_COUNT, completedPlatforms)
                 .putInt(SessionKeys.SKIPPED_TASK_COUNT, skippedPlatforms)
-                .putString(SessionKeys.TARGET_PACKAGE, targetPackage());
+                .putString(SessionKeys.TARGET_PACKAGE, targetPackage())
+                .putString(SessionKeys.SESSION_PENDING_REVISITS, encodePending(pendingRevisits))
+                .putString(SessionKeys.SESSION_REVISIT_USED, encodeIndexSet(revisitUsed))
+                .putString(SessionKeys.SESSION_SETTLED_INDICES, encodeIndexSet(settledIndices));
         if (targetingEnabled) {
             editor.putInt(ContentTargeting.KEY_SESSION_MAX_SCANS, maxScans)
                     .putInt(ContentTargeting.KEY_ACTIVE_SCANS, scans)
@@ -297,6 +516,89 @@ final class SessionRunner {
                         .putString(ContentTargeting.KEY_LAST_REASON, "");
             }
         }
+    }
+
+    // ---- Encoding helpers --------------------------------------------------------------------
+
+    static String encodePending(List<PendingRevisit> items) {
+        if (items == null || items.isEmpty()) {
+            return "";
+        }
+        StringBuilder builder = new StringBuilder();
+        for (PendingRevisit item : items) {
+            if (builder.length() > 0) {
+                builder.append(',');
+            }
+            builder.append(item.index).append(':').append(item.savedVideos);
+        }
+        return builder.toString();
+    }
+
+    static String encodeIndexSet(Set<Integer> indices) {
+        if (indices == null || indices.isEmpty()) {
+            return "";
+        }
+        StringBuilder builder = new StringBuilder();
+        for (Integer index : indices) {
+            if (builder.length() > 0) {
+                builder.append(',');
+            }
+            builder.append(index);
+        }
+        return builder.toString();
+    }
+
+    static LinkedList<PendingRevisit> parsePending(String raw) {
+        LinkedList<PendingRevisit> items = new LinkedList<>();
+        if (raw == null || raw.trim().isEmpty()) {
+            return items;
+        }
+        String[] parts = raw.split(",");
+        for (String part : parts) {
+            String trimmed = part.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            int colon = trimmed.indexOf(':');
+            if (colon <= 0 || colon == trimmed.length() - 1) {
+                return null;
+            }
+            try {
+                int index = Integer.parseInt(trimmed.substring(0, colon));
+                int videos = Integer.parseInt(trimmed.substring(colon + 1));
+                if (index < 0 || videos < 0) {
+                    return null;
+                }
+                items.add(new PendingRevisit(index, videos));
+            } catch (NumberFormatException invalid) {
+                return null;
+            }
+        }
+        return items;
+    }
+
+    static LinkedHashSet<Integer> parseIndexSet(String raw) {
+        LinkedHashSet<Integer> indices = new LinkedHashSet<>();
+        if (raw == null || raw.trim().isEmpty()) {
+            return indices;
+        }
+        String[] parts = raw.split(",");
+        for (String part : parts) {
+            String trimmed = part.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            try {
+                int index = Integer.parseInt(trimmed);
+                if (index < 0) {
+                    return null;
+                }
+                indices.add(index);
+            } catch (NumberFormatException invalid) {
+                return null;
+            }
+        }
+        return indices;
     }
 
     // ---- Read-only views ---------------------------------------------------------------------
@@ -343,5 +645,25 @@ final class SessionRunner {
 
     int maxScans() {
         return maxScans;
+    }
+
+    int pendingRevisitCount() {
+        return pendingRevisits.size();
+    }
+
+    boolean hasUsedRevisit(int index) {
+        return revisitUsed.contains(index);
+    }
+
+    boolean isSettled(int index) {
+        return settledIndices.contains(index);
+    }
+
+    List<Integer> pendingRevisitIndices() {
+        List<Integer> indices = new ArrayList<>(pendingRevisits.size());
+        for (PendingRevisit item : pendingRevisits) {
+            indices.add(item.index);
+        }
+        return Collections.unmodifiableList(indices);
     }
 }

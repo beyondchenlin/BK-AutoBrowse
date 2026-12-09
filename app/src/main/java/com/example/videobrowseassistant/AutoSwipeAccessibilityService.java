@@ -38,6 +38,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         implements SessionCommands.Handler, CommentWorkflow.Listener {
     private static final long APP_SWITCH_TIMEOUT_MS = 15L * 1000L;
     private static final long CONTENT_ANALYSIS_DELAY_MS = 750L;
+    private static final long NO_PROGRESS_TIMEOUT_MS = SessionKeys.NO_PROGRESS_TIMEOUT_MS;
+    private static final int MAX_CONSECUTIVE_GESTURE_FAILURES =
+            SessionKeys.MAX_CONSECUTIVE_GESTURE_FAILURES;
     private static final int IDLE_EVENT_TYPES = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
     private static final int RUNNING_EVENT_TYPES = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
             | AccessibilityEvent.TYPE_WINDOWS_CHANGED
@@ -73,6 +76,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private boolean engagementScheduled;
     private boolean engagementInFlight;
     private static final long ENGAGEMENT_STEP_DELAY_MS = 900L;
+    private long lastProgressAtElapsedMs;
+    private int consecutiveGestureFailures;
+    private boolean noProgressWatchdogScheduled;
 
     private final BroadcastReceiver screenOffReceiver = new BroadcastReceiver() {
         @Override
@@ -106,10 +112,26 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 && !targetInForeground
                 && SessionStore.isRunning(preferences)
                 && !InteractionSession.isPaused(preferences)) {
-            Diagnostics.error(this, "自动切换超时：" + Platform.labelFor(failedPackage)
-                    + " 未在 15 秒内进入前台，已跳过该平台。");
-            advanceToNextTask(true);
+            handlePlatformException("切换后 15 秒未进入前台：" + Platform.labelFor(failedPackage));
         }
+    };
+
+    private final Runnable noProgressWatchdogRunnable = () -> {
+        noProgressWatchdogScheduled = false;
+        if (runner == null
+                || !SessionStore.isRunning(preferences)
+                || InteractionSession.isPaused(preferences)
+                || !targetInForeground
+                || gestureInFlight) {
+            return;
+        }
+        long idleMs = android.os.SystemClock.elapsedRealtime() - lastProgressAtElapsedMs;
+        if (idleMs < NO_PROGRESS_TIMEOUT_MS) {
+            scheduleNoProgressWatchdog(NO_PROGRESS_TIMEOUT_MS - idleMs);
+            return;
+        }
+        handlePlatformException("目标平台在前台超过 "
+                + (NO_PROGRESS_TIMEOUT_MS / 1000L) + " 秒仍未完成一次上滑");
     };
 
     /** Deterministic 30-minute limit, independent of whether accessibility events keep arriving. */
@@ -224,6 +246,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                     cancelPendingSwipe();
                     cancelContentAnalysis();
                     cancelAppSwitchTimeout();
+                    cancelNoProgressWatchdog();
                     if (command == SessionCommands.Command.PAUSE_AND_CAPTURE) {
                         commentWorkflow.processPending(runner.targetPackage());
                     }
@@ -238,7 +261,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 if (runner != null) {
                     cancelPendingSwipe();
                     runner.resetVideoDecision();
+                    consecutiveGestureFailures = 0;
                     if (targetInForeground) {
+                        markProgressAndArmWatchdog();
                         scheduleNext();
                     }
                     notifications.publish(preferences, progressMessage(R.string.phase_resumed));
@@ -313,6 +338,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         firstGestureRecorded = false;
         gestureCancellationRecorded = false;
         gestureDispatchFailureRecorded = false;
+        consecutiveGestureFailures = 0;
+        lastProgressAtElapsedMs = 0L;
+        cancelNoProgressWatchdog();
         applyEventTypes(true);
         updateScreenWakeLock();
         handler.postDelayed(expiryRunnable, remaining);
@@ -403,6 +431,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             engagementPhase = EngagementPlanner.Phase.LIKE;
             engagementInFlight = false;
             cancelPendingEngagement();
+            markProgressAndArmWatchdog();
             notifications.publish(preferences, progressMessage(R.string.phase_in_foreground));
             if (runner.targetingEnabled()) {
                 Diagnostics.info(this, label + " 已在前台，正在等待当前页面文字用于本地内容定向。"
@@ -439,6 +468,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         analyzedContentId = "";
         cancelPendingSwipe();
         cancelContentAnalysis();
+        cancelNoProgressWatchdog();
+        consecutiveGestureFailures = 0;
         runner.resetVideoDecision();
         if (leftTarget) {
             notifications.publish(preferences, progressMessage(R.string.phase_waiting_return));
@@ -710,6 +741,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         cancelPendingSwipe();
         cancelContentAnalysis();
         cancelAppSwitchTimeout();
+        cancelNoProgressWatchdog();
         handler.removeCallbacks(expiryRunnable);
     }
 
@@ -938,12 +970,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                     Diagnostics.error(AutoSwipeAccessibilityService.this,
                             "系统取消了上滑手势。可能因目标应用切换、屏幕状态变化或厂商系统限制。");
                 }
-                if (SwipeLoopPolicy.actionAfterGestureFailure()
-                        == SwipeLoopPolicy.GestureFailureAction.RESCHEDULE) {
-                    scheduleRandomSwipe();
-                } else {
-                    stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
-                }
+                onGestureFailure("上滑手势被系统取消");
             }
         }, handler);
         if (!dispatched) {
@@ -952,12 +979,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 Diagnostics.error(this,
                         "系统拒绝发送上滑手势（dispatchGesture=false）。请确认无障碍服务仍处于开启状态。");
             }
-            if (SwipeLoopPolicy.actionAfterGestureFailure()
-                    == SwipeLoopPolicy.GestureFailureAction.RESCHEDULE) {
-                scheduleRandomSwipe();
-            } else {
-                stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
-            }
+            onGestureFailure("系统拒绝发送上滑手势");
             return;
         }
         gestureInFlight = true;
@@ -1001,6 +1023,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         engagementPhase = EngagementPlanner.Phase.LIKE;
         engagementInFlight = false;
         cancelPendingEngagement();
+        consecutiveGestureFailures = 0;
+        markProgressAndArmWatchdog();
         analyzedContentId = "";
         lastPageInspection = null;
         lastPageInspectionAt = 0L;
@@ -1041,8 +1065,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         cancelPendingSwipe();
         cancelContentAnalysis();
         cancelAppSwitchTimeout();
+        cancelNoProgressWatchdog();
         targetInForeground = false;
         gestureInFlight = false;
+        consecutiveGestureFailures = 0;
         String finishedLabel = Platform.labelFor(runner.targetPackage());
         if (skipped) {
             TaskStatsStore.recordPlatformSkipped(preferences);
@@ -1054,26 +1080,117 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         actionEpoch++;
         analyzedContentId = "";
         boolean hasNext = runner.advance(skipped);
+        String transition = runner.lastTransitionDiagnostic();
+        if (!transition.isEmpty()) {
+            Diagnostics.info(this, transition);
+        }
         persistRunner();
         if (!hasNext) {
-            String result = runner.finishedNormally()
-                    ? getString(R.string.summary_all_done, runner.completedPlatforms())
-                    : getString(R.string.summary_finished_with_skips,
-                    runner.completedPlatforms(), runner.skippedPlatforms());
-            stopSession(result, runner.finishedNormally(), false);
+            finishBatchFromRunner();
             return;
         }
+        launchActivePlatformAfterTransition();
+    }
+
+    /**
+     * Anomaly path: launch failure, switch timeout, no-progress watchdog, or repeated gesture
+     * failures. May park the platform for one revisit instead of counting a final skip.
+     */
+    private void handlePlatformException(String reason) {
+        if (runner == null || !SessionStore.isRunning(preferences)) {
+            return;
+        }
+        cancelPendingSwipe();
+        cancelContentAnalysis();
+        cancelAppSwitchTimeout();
+        cancelNoProgressWatchdog();
+        targetInForeground = false;
+        gestureInFlight = false;
+        consecutiveGestureFailures = 0;
+        actionEpoch++;
+        analyzedContentId = "";
+        boolean wasAlreadyRevisited = runner.hasUsedRevisit(runner.activeIndex());
+        boolean hasNext = runner.onException(reason);
+        String transition = runner.lastTransitionDiagnostic();
+        if (!transition.isEmpty()) {
+            Diagnostics.error(this, transition);
+        }
+        if (wasAlreadyRevisited || runner.lastExceptionDisposition()
+                == SessionRunner.ExceptionDisposition.FINAL_SKIP_SWITCH
+                || runner.lastExceptionDisposition()
+                == SessionRunner.ExceptionDisposition.FINAL_SKIP_FINISH) {
+            TaskStatsStore.recordPlatformSkipped(preferences);
+        }
+        persistRunner();
+        if (!hasNext) {
+            finishBatchFromRunner();
+            return;
+        }
+        launchActivePlatformAfterTransition();
+    }
+
+    private void finishBatchFromRunner() {
+        String result = runner.finishedNormally()
+                ? getString(R.string.summary_all_done, runner.completedPlatforms())
+                : getString(R.string.summary_finished_with_skips,
+                runner.completedPlatforms(), runner.skippedPlatforms());
+        stopSession(result, runner.finishedNormally(), false);
+    }
+
+    private void launchActivePlatformAfterTransition() {
         String nextPackage = runner.targetPackage();
         String switchingMessage = getString(R.string.summary_switching_to, platformName(nextPackage));
         preferences.edit().putString(SessionKeys.SESSION_SUMMARY, switchingMessage).apply();
         notifications.publish(preferences, progressMessage(R.string.phase_switching_app));
-        Diagnostics.info(this, "正在切换到 " + Platform.labelFor(nextPackage) + "（任务 "
-                + (runner.activeIndex() + 1) + "/" + runner.queue().size() + "）。");
+        Diagnostics.info(this, "正在打开 " + Platform.labelFor(nextPackage) + "（队列位置 "
+                + (runner.activeIndex() + 1) + "/" + runner.queue().size()
+                + "，已完成条数 " + runner.activeVideos() + "/" + runner.quota() + "）。");
         if (!launchTargetPackage(nextPackage)) {
-            Diagnostics.error(this, "自动切换失败：无法打开 " + Platform.labelFor(nextPackage)
-                    + "，已跳过该平台。");
-            advanceToNextTask(true);
+            handlePlatformException("无法打开目标平台：" + Platform.labelFor(nextPackage));
         }
+    }
+
+    private void onGestureFailure(String reason) {
+        if (runner == null || !SessionStore.isRunning(preferences)) {
+            return;
+        }
+        if (SwipeLoopPolicy.actionAfterGestureFailure()
+                != SwipeLoopPolicy.GestureFailureAction.RESCHEDULE) {
+            stopSession(getString(R.string.summary_transition_unconfirmed), false, true);
+            return;
+        }
+        consecutiveGestureFailures++;
+        Diagnostics.error(this, reason + "（连续失败 "
+                + consecutiveGestureFailures + "/" + MAX_CONSECUTIVE_GESTURE_FAILURES + "）。");
+        if (consecutiveGestureFailures >= MAX_CONSECUTIVE_GESTURE_FAILURES) {
+            handlePlatformException("连续 " + MAX_CONSECUTIVE_GESTURE_FAILURES
+                    + " 次上滑失败：" + reason);
+            return;
+        }
+        scheduleRandomSwipe();
+    }
+
+    private void markProgressAndArmWatchdog() {
+        lastProgressAtElapsedMs = android.os.SystemClock.elapsedRealtime();
+        scheduleNoProgressWatchdog(NO_PROGRESS_TIMEOUT_MS);
+    }
+
+    private void scheduleNoProgressWatchdog(long delayMs) {
+        handler.removeCallbacks(noProgressWatchdogRunnable);
+        if (runner == null
+                || !SessionStore.isRunning(preferences)
+                || InteractionSession.isPaused(preferences)
+                || !targetInForeground) {
+            noProgressWatchdogScheduled = false;
+            return;
+        }
+        noProgressWatchdogScheduled = true;
+        handler.postDelayed(noProgressWatchdogRunnable, Math.max(1L, delayMs));
+    }
+
+    private void cancelNoProgressWatchdog() {
+        handler.removeCallbacks(noProgressWatchdogRunnable);
+        noProgressWatchdogScheduled = false;
     }
 
     private boolean launchTargetPackage(String packageName) {

@@ -81,8 +81,9 @@ public class SessionStoreTest {
         for (String key : new String[]{SessionKeys.SESSION_STARTED_AT, SessionKeys.SESSION_QUEUE,
                 SessionKeys.SESSION_TASK_QUOTA, SessionKeys.ACTIVE_TASK_INDEX,
                 SessionKeys.ACTIVE_TASK_VIDEO_COUNT, SessionKeys.COMPLETED_TASK_COUNT,
-                SessionKeys.SKIPPED_TASK_COUNT, InteractionSession.KEY_COMMENT_DRAFT,
-                ContentTargeting.KEY_SESSION_ENABLED}) {
+                SessionKeys.SKIPPED_TASK_COUNT, SessionKeys.SESSION_PENDING_REVISITS,
+                SessionKeys.SESSION_REVISIT_USED, SessionKeys.SESSION_SETTLED_INDICES,
+                InteractionSession.KEY_COMMENT_DRAFT, ContentTargeting.KEY_SESSION_ENABLED}) {
             assertFalse(key + " should be cleared", preferences.contains(key));
         }
         assertEquals("已由用户停止", preferences.getString(SessionKeys.SESSION_SUMMARY, ""));
