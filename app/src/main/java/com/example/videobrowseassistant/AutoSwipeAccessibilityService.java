@@ -78,6 +78,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private EngagementPlanner.Phase engagementPhase = EngagementPlanner.Phase.LIKE;
     private boolean engagementScheduled;
     private boolean engagementInFlight;
+    /** True from the start of per-video engagement until it finishes and hands off to swipe. */
+    private boolean engagementBusy;
+    /** Session-wide video ordinal for which engagement already finished; skip re-engage on retry. */
+    private int lastEngagedOrdinal = -1;
     private static final long ENGAGEMENT_STEP_DELAY_MS = 900L;
     private long lastProgressAtElapsedMs;
     private int consecutiveGestureFailures;
@@ -334,6 +338,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         swipeCount = 0;
         engagementPhase = EngagementPlanner.Phase.LIKE;
         engagementInFlight = false;
+        engagementBusy = false;
+        lastEngagedOrdinal = -1;
         cancelPendingEngagement();
         targetInForeground = false;
         gestureInFlight = false;
@@ -767,7 +773,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
     /** Selects a fresh, inclusive 10–30 second delay for each video transition. */
     private int scheduleRandomSwipe() {
-        if (!canAct() || swipeScheduled || runner.needsContentDecision()) {
+        if (!canAct() || !SwipeSchedulePolicy.allowsSchedulingSwipeWait(
+                swipeScheduled, engagementBusy, engagementScheduled,
+                runner.needsContentDecision())) {
             return 0;
         }
         int seconds = SwipeTiming.randomSeconds(swipeRandom);
@@ -779,6 +787,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private void cancelPendingSwipe() {
         handler.removeCallbacks(swipeRunnable);
         swipeScheduled = false;
+        // Abandoning the swipe wait also abandons mid-flight engagement so a later resume can
+        // arm a new wait (see SwipeSchedulePolicy.allowsSchedulingSwipeWait).
+        engagementBusy = false;
         cancelPendingEngagement();
     }
 
@@ -896,6 +907,15 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (!canAct()) {
             return;
         }
+        cancelPendingEngagement();
+        int ordinal = EngagementPlan.currentVideoOrdinal(preferences);
+        if (!SwipeSchedulePolicy.shouldEngageOrdinal(ordinal, lastEngagedOrdinal)) {
+            // Same video as a finished engagement (gesture cancel / refused swipe retry): swipe only.
+            engagementBusy = false;
+            dispatchSwipeIfAllowed();
+            return;
+        }
+        engagementBusy = true;
         engagementPhase = EngagementPlanner.Phase.LIKE;
         engagementInFlight = false;
         runEngagementStep();
@@ -906,7 +926,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return;
         }
         if (engagementPhase == EngagementPlanner.Phase.DONE) {
-            dispatchSwipeIfAllowed();
+            finishEngagementAndSwipe();
             return;
         }
         AccessibilityNodeInfo root = obtainTargetApplicationRoot();
@@ -1000,7 +1020,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             default:
                 scan.recycleOwned();
                 engagementPhase = EngagementPlanner.Phase.DONE;
-                dispatchSwipeIfAllowed();
+                finishEngagementAndSwipe();
                 return;
         }
         if (acted) {
@@ -1013,10 +1033,20 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         engagementPhase = EngagementPlanner.advanceAfterSkip(engagementPhase);
         scan.recycleOwned();
         if (engagementPhase == EngagementPlanner.Phase.DONE) {
-            dispatchSwipeIfAllowed();
+            finishEngagementAndSwipe();
         } else {
             scheduleEngagementStep(120L);
         }
+    }
+
+    /**
+     * Marks the current video ordinal as engaged so a later gesture failure only retries the
+     * swipe, then hands off to {@link #dispatchSwipeIfAllowed()}.
+     */
+    private void finishEngagementAndSwipe() {
+        lastEngagedOrdinal = EngagementPlan.currentVideoOrdinal(preferences);
+        engagementBusy = false;
+        dispatchSwipeIfAllowed();
     }
 
     // ---- Gestures ----------------------------------------------------------------------------
@@ -1359,6 +1389,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         swipeCount = 0;
         engagementPhase = EngagementPlanner.Phase.LIKE;
         engagementInFlight = false;
+        engagementBusy = false;
+        lastEngagedOrdinal = -1;
         applyEventTypes(false);
         releaseScreenWakeLock();
     }
