@@ -823,12 +823,28 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     /**
-     * Returns the root of the target app's own window, owned by the caller. Prefers the active
-     * root when it belongs to the target; otherwise looks for the largest {@code TYPE_APPLICATION}
-     * window of the target package in the interactive window list, so an input-method window is
-     * never used for engagement scanning or swipe bounds. Returns {@code null} when the target
-     * app has no window on screen.
+     * Largest application window of the target package, even when a smaller dialog of the same
+     * app is the active window. Swipe bounds must come from the feed underneath the popup.
      */
+    private AccessibilityNodeInfo obtainLargestTargetApplicationRoot() {
+        if (runner == null) {
+            return null;
+        }
+        String targetPackage = runner.targetPackage();
+        List<AccessibilityWindowInfo> windows = interactiveWindows();
+        int index = TargetWindowPresence.indexOfLargestTargetApplicationWindow(
+                targetPackage, describeWindows(windows));
+        if (index >= 0) {
+            AccessibilityWindowInfo window = windows.get(index);
+            AccessibilityNodeInfo root = window == null ? null : window.getRoot();
+            if (CommentWorkflow.isPackageRoot(root, targetPackage)) {
+                return root;
+            }
+            ContentScanner.recycle(root);
+        }
+        return obtainTargetApplicationRoot();
+    }
+
     private AccessibilityNodeInfo obtainTargetApplicationRoot() {
         if (runner == null) {
             return null;
@@ -1028,6 +1044,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
     private void beginEngagementOrSwipe() {
         if (!canAct()) {
+            rearmSwipeIfTargetStillVisible();
             return;
         }
         // Before arranging engagement / swipe: click a listed dismiss button if present.
@@ -1038,6 +1055,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             platformPopupDismissAttempts++;
             handler.postDelayed(() -> {
                 if (!canAct()) {
+                    rearmSwipeIfTargetStillVisible();
                     return;
                 }
                 beginEngagementOrSwipeAfterPopupCheck();
@@ -1045,6 +1063,36 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return;
         }
         beginEngagementOrSwipeAfterPopupCheck();
+    }
+
+
+    /**
+     * The swipe timer already fired. If the target app is still on screen but this step cannot
+     * act (for example a popup made the active window tiny), arm the next wait instead of
+     * dropping the loop. Do not do this while a gesture is in flight or the user paused.
+     */
+    private void rearmSwipeIfTargetStillVisible() {
+        if (runner == null
+                || !SessionStore.isRunning(preferences)
+                || InteractionSession.isPaused(preferences)
+                || gestureInFlight
+                || swipeScheduled) {
+            return;
+        }
+        if (!targetInForeground && !isTargetApplicationWindowPresent()) {
+            return;
+        }
+        if (!targetInForeground) {
+            // The popup did not mean the user left. Restore foreground so the swipe can run,
+            // but do not reset the no-progress clock; otherwise a stuck popup never times out.
+            targetInForeground = true;
+        }
+        if (!noProgressWatchdogScheduled) {
+            long idleMs = android.os.SystemClock.elapsedRealtime() - lastProgressAtElapsedMs;
+            long remaining = NO_PROGRESS_TIMEOUT_MS - idleMs;
+            scheduleNoProgressWatchdog(remaining > 0L ? remaining : 1L);
+        }
+        scheduleNext();
     }
 
     private void beginEngagementOrSwipeAfterPopupCheck() {
@@ -1126,13 +1174,49 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (runner == null) {
             return false;
         }
+        String targetPackage = runner.targetPackage();
+        String ownPackage = getPackageName();
+        android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
+        int screenWidth = metrics.widthPixels;
+        int screenHeight = metrics.heightPixels;
+        List<AccessibilityWindowInfo> windows = interactiveWindows();
+        Rect windowBounds = new Rect();
+        for (AccessibilityWindowInfo window : windows) {
+            if (window == null) {
+                continue;
+            }
+            AccessibilityNodeInfo root = window.getRoot();
+            if (root == null) {
+                continue;
+            }
+            String windowPackage = root.getPackageName() == null
+                    ? "" : root.getPackageName().toString();
+            window.getBoundsInScreen(windowBounds);
+            try {
+                if (!PlatformPopupPolicy.mayScanWindowForDismiss(
+                        windowPackage, targetPackage, ownPackage,
+                        windowBounds.width(), windowBounds.height(),
+                        screenWidth, screenHeight)) {
+                    continue;
+                }
+                String expected = windowPackage.isEmpty() ? targetPackage : windowPackage;
+                PlatformPopupActions.Result result =
+                        PlatformPopupActions.dismissIfPresent(root, expected);
+                if (result.clicked) {
+                    Diagnostics.info(this, "已点击平台弹窗关闭按钮「" + result.label + "」，随后继续上滑。");
+                    return true;
+                }
+            } finally {
+                ContentScanner.recycle(root);
+            }
+        }
         AccessibilityNodeInfo root = obtainTargetApplicationRoot();
         if (root == null) {
             return false;
         }
         try {
             PlatformPopupActions.Result result =
-                    PlatformPopupActions.dismissIfPresent(root, runner.targetPackage());
+                    PlatformPopupActions.dismissIfPresent(root, targetPackage);
             if (result.clicked) {
                 Diagnostics.info(this, "已点击平台弹窗关闭按钮「" + result.label + "」，随后继续上滑。");
             }
@@ -1298,7 +1382,12 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         }
         Rect bounds = swipeBounds();
         if (bounds == null) {
-            onTargetLeft();
+            if (!isTargetApplicationWindowPresent()) {
+                onTargetLeft();
+                return;
+            }
+            engagementPhase = EngagementPlanner.Phase.DONE;
+            finishEngagementAndSwipe();
             return;
         }
         commentDismissAttempts++;
@@ -1379,6 +1468,16 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         // Missing content identity must not stop the loop.
         Rect bounds = swipeBounds();
         if (bounds == null) {
+            // A small in-app popup can be the active window while the target feed is still
+            // underneath. That is not the user leaving, and it must not cancel the 90s
+            // no-progress watchdog that switches to the next platform.
+            if (isTargetApplicationWindowPresent()) {
+                Diagnostics.info(this, "当前窗口太小，像是平台弹窗，目标应用仍在屏幕上，不按离开处理。");
+                if (!swipeScheduled) {
+                    scheduleNext();
+                }
+                return;
+            }
             // The active window is no longer the target app: never swipe someone else's screen.
             onTargetLeft();
             return;
@@ -1451,7 +1550,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
      * bars). Returns {@code null} when the active window does not belong to the target app.
      */
     private Rect swipeBounds() {
-        AccessibilityNodeInfo root = obtainTargetApplicationRoot();
+        AccessibilityNodeInfo root = obtainLargestTargetApplicationRoot();
         if (root == null) {
             return null;
         }
@@ -1845,7 +1944,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         Rect bounds = swipeBounds();
         if (bounds == null) {
             // Target window missing: same as a normal swipe miss — pause/wait, do not invent BACK.
-            onTargetLeft();
+            if (!isTargetApplicationWindowPresent()) {
+                onTargetLeft();
+            }
             return false;
         }
         Path path = new Path();
@@ -2080,7 +2181,11 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         }
         Rect bounds = swipeBounds();
         if (bounds == null) {
-            onTargetLeft();
+            if (isTargetApplicationWindowPresent()) {
+                handlePlatformException(reason + "；弹窗挡住了可滑动区域");
+            } else {
+                onTargetLeft();
+            }
             return;
         }
         visionAttemptedThisVisit = true;

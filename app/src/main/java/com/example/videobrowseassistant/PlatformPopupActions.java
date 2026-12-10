@@ -1,5 +1,6 @@
 package com.example.videobrowseassistant;
 
+import android.graphics.Rect;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.util.ArrayDeque;
@@ -64,22 +65,19 @@ final class PlatformPopupActions {
         while (!pending.isEmpty() && visited < PageStructure.MAX_NODES) {
             AccessibilityNodeInfo node = pending.removeFirst();
             visited++;
-            if (node.getPackageName() == null
-                    || !expectedPackage.equals(node.getPackageName().toString())) {
-                ContentScanner.recycle(node);
-                continue;
-            }
-            if (PlatformPopupPolicy.shouldClickDismiss(
-                    node.isVisibleToUser(),
-                    node.isEnabled(),
-                    node.isClickable(),
-                    node.getText(),
-                    node.getContentDescription(),
-                    publishSheet)) {
-                while (!pending.isEmpty()) {
-                    ContentScanner.recycle(pending.removeFirst());
+            boolean foreignPackage = node.getPackageName() != null
+                    && !expectedPackage.equals(node.getPackageName().toString());
+            if (!foreignPackage) {
+                AccessibilityNodeInfo clickable = clickableDismissTarget(node, root, publishSheet);
+                if (clickable != null) {
+                    while (!pending.isEmpty()) {
+                        ContentScanner.recycle(pending.removeFirst());
+                    }
+                    if (clickable != node) {
+                        ContentScanner.recycle(node);
+                    }
+                    return clickable;
                 }
-                return node;
             }
             int children = Math.min(node.getChildCount(), PageStructure.MAX_CHILDREN);
             for (int index = 0; index < children; index++) {
@@ -110,9 +108,16 @@ final class PlatformPopupActions {
             AccessibilityNodeInfo node = pending.removeFirst();
             visited++;
             try {
-                if (node.getPackageName() == null
-                        || !expectedPackage.equals(node.getPackageName().toString())
-                        || !node.isVisibleToUser()) {
+                boolean foreignPackage = node.getPackageName() != null
+                        && !expectedPackage.equals(node.getPackageName().toString());
+                if (foreignPackage || !node.isVisibleToUser()) {
+                    int nested = Math.min(node.getChildCount(), PageStructure.MAX_CHILDREN);
+                    for (int index = 0; index < nested; index++) {
+                        AccessibilityNodeInfo child = node.getChild(index);
+                        if (child != null) {
+                            pending.addLast(child);
+                        }
+                    }
                     continue;
                 }
                 if (PlatformPopupPolicy.isCancelDismissLabel(node.getText())
@@ -144,6 +149,52 @@ final class PlatformPopupActions {
             ContentScanner.recycle(pending.removeFirst());
         }
         return PlatformPopupPolicy.looksLikePublishSheet(hasCancel, hasEntry);
+    }
+
+
+    /**
+     * The node itself when it is a clickable dismiss button, otherwise a clickable ancestor
+     * of a dismiss label. Returns a node the caller must recycle, or {@code null}.
+     */
+    private static AccessibilityNodeInfo clickableDismissTarget(AccessibilityNodeInfo node,
+                                                                AccessibilityNodeInfo root,
+                                                                boolean publishSheet) {
+        if (PlatformPopupPolicy.shouldClickDismiss(
+                node.isVisibleToUser(),
+                node.isEnabled(),
+                node.isClickable(),
+                node.getText(),
+                node.getContentDescription(),
+                publishSheet)) {
+            return node;
+        }
+        if (!node.isVisibleToUser()
+                || !PlatformPopupPolicy.hasDismissLabel(
+                node.getText(), node.getContentDescription(), publishSheet)) {
+            return null;
+        }
+        Rect screen = new Rect();
+        root.getBoundsInScreen(screen);
+        AccessibilityNodeInfo current = node.getParent();
+        for (int depth = 0; depth < 4 && current != null; depth++) {
+            Rect bounds = new Rect();
+            current.getBoundsInScreen(bounds);
+            if (PlatformPopupPolicy.ancestorCanReceiveDismissClick(
+                    current.isVisibleToUser(),
+                    current.isEnabled(),
+                    current.isClickable(),
+                    bounds.width(),
+                    bounds.height(),
+                    screen.width(),
+                    screen.height())) {
+                return current;
+            }
+            AccessibilityNodeInfo parent = current.getParent();
+            ContentScanner.recycle(current);
+            current = parent;
+        }
+        ContentScanner.recycle(current);
+        return null;
     }
 
     private static String firstNonEmpty(String first, String second) {

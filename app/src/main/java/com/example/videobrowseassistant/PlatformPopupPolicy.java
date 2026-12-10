@@ -27,7 +27,11 @@ final class PlatformPopupPolicy {
                     "暂不更新",
                     "关闭",
                     "跳过",
-                    "取消"
+                    "取消",
+                    "忽略",
+                    "暂不开启",
+                    "暂不升级",
+                    "下次提醒我"
             )));
 
     /**
@@ -167,6 +171,12 @@ final class PlatformPopupPolicy {
         if (!visibleToUser || !enabled || !clickable) {
             return false;
         }
+        return hasDismissLabel(text, contentDescription, publishSheetVisible);
+    }
+
+    /** Label is a safe dismiss text, ignoring whether this node itself is clickable. */
+    static boolean hasDismissLabel(CharSequence text, CharSequence contentDescription,
+                                   boolean publishSheetVisible) {
         if (isPublishEntryLabel(text) || isPublishEntryLabel(contentDescription)) {
             return false;
         }
@@ -176,9 +186,50 @@ final class PlatformPopupPolicy {
         return isDismissLabel(text) || isDismissLabel(contentDescription);
     }
 
+    /**
+     * A non-clickable dismiss label may be clicked through a clickable parent, but not through
+     * a parent that covers almost the whole screen (that would tap the video, not the button).
+     */
+    static boolean ancestorCanReceiveDismissClick(boolean visibleToUser, boolean enabled,
+                                                  boolean clickable, int ancestorWidth,
+                                                  int ancestorHeight, int screenWidth,
+                                                  int screenHeight) {
+        if (!visibleToUser || !enabled || !clickable) {
+            return false;
+        }
+        if (screenWidth < 200 || screenHeight < 400 || ancestorWidth <= 0 || ancestorHeight <= 0) {
+            return false;
+        }
+        return ancestorWidth * 100 < screenWidth * 85 || ancestorHeight * 100 < screenHeight * 70;
+    }
+
     /** Whether another dismiss attempt is allowed for the current video. */
     static boolean allowsDismissAttempt(int attemptsSoFar) {
         return attemptsSoFar >= 0 && attemptsSoFar < MAX_DISMISS_ATTEMPTS_PER_VIDEO;
+    }
+
+    /**
+     * Scan the target app's own windows, and a smaller window from another package that can be
+     * a system dialog over the feed. Skip our own overlay and a fullscreen window of another app.
+     */
+    static boolean mayScanWindowForDismiss(String windowPackage, String targetPackage,
+                                           String ownPackage, int windowWidth, int windowHeight,
+                                           int screenWidth, int screenHeight) {
+        String window = windowPackage == null ? "" : windowPackage;
+        String target = targetPackage == null ? "" : targetPackage;
+        String own = ownPackage == null ? "" : ownPackage;
+        if (!own.isEmpty() && own.equals(window)) {
+            return false;
+        }
+        if (window.isEmpty() || window.equals(target)) {
+            return true;
+        }
+        if (screenWidth < 200 || screenHeight < 400) {
+            return false;
+        }
+        boolean wide = windowWidth * 100 >= screenWidth * 92;
+        boolean tall = windowHeight * 100 >= screenHeight * 80;
+        return !(wide && tall);
     }
 
     static Set<String> dismissLabelsForTest() {

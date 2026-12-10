@@ -25,6 +25,42 @@ public class PlatformPopupPolicyTest {
     }
 
     @Test
+    public void matchesDouyinStyleDismissLabels() {
+        assertTrue(PlatformPopupPolicy.isDismissLabel("忽略"));
+        assertTrue(PlatformPopupPolicy.isDismissLabel("暂不开启"));
+        assertTrue(PlatformPopupPolicy.isDismissLabel("暂不升级"));
+        assertTrue(PlatformPopupPolicy.isDismissLabel("下次提醒我"));
+        assertFalse(PlatformPopupPolicy.isDismissLabel("允许"));
+        assertFalse(PlatformPopupPolicy.isDismissLabel("同意"));
+    }
+
+    @Test
+    public void clickableAncestorIsUsedOnlyWhenItIsNotTheWholeScreen() {
+        assertTrue(PlatformPopupPolicy.ancestorCanReceiveDismissClick(
+                true, true, true, 400, 120, 1080, 1920));
+        assertFalse(PlatformPopupPolicy.ancestorCanReceiveDismissClick(
+                true, true, true, 1080, 1920, 1080, 1920));
+        assertFalse(PlatformPopupPolicy.ancestorCanReceiveDismissClick(
+                true, true, false, 400, 120, 1080, 1920));
+    }
+
+    @Test
+    public void scansTargetAndSmallForeignDialogButNotOwnOverlay() {
+        assertTrue(PlatformPopupPolicy.mayScanWindowForDismiss(
+                "com.ss.android.ugc.aweme", "com.ss.android.ugc.aweme",
+                "com.bk.autobrowse.debug", 1080, 1920, 1080, 1920));
+        assertTrue(PlatformPopupPolicy.mayScanWindowForDismiss(
+                "com.android.permissioncontroller", "com.ss.android.ugc.aweme",
+                "com.bk.autobrowse.debug", 800, 900, 1080, 1920));
+        assertFalse(PlatformPopupPolicy.mayScanWindowForDismiss(
+                "com.bk.autobrowse.debug", "com.ss.android.ugc.aweme",
+                "com.bk.autobrowse.debug", 1080, 1920, 1080, 1920));
+        assertFalse(PlatformPopupPolicy.mayScanWindowForDismiss(
+                "com.android.launcher", "com.ss.android.ugc.aweme",
+                "com.bk.autobrowse.debug", 1080, 1920, 1080, 1920));
+    }
+
+    @Test
     public void rejectsPartialOrUnsafeLabels() {
         assertFalse(PlatformPopupPolicy.isDismissLabel("关闭应用"));
         assertFalse(PlatformPopupPolicy.isDismissLabel("关闭评论"));
@@ -61,7 +97,7 @@ public class PlatformPopupPolicyTest {
                 PlatformPopupPolicy.MAX_DISMISS_ATTEMPTS_PER_VIDEO - 1));
         assertFalse(PlatformPopupPolicy.allowsDismissAttempt(
                 PlatformPopupPolicy.MAX_DISMISS_ATTEMPTS_PER_VIDEO));
-        assertEquals(9, PlatformPopupPolicy.dismissLabelsForTest().size());
+        assertEquals(13, PlatformPopupPolicy.dismissLabelsForTest().size());
     }
 
     @Test
