@@ -932,6 +932,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         cancelNoProgressWatchdog();
         cancelCloneChooserProbes();
         handler.removeCallbacks(confirmListEntryRunnable);
+        // Cancelling confirm without clearing the flag would permanently skip swipe scheduling.
+        listEntryInFlight = false;
         handler.removeCallbacks(verifyListReturnRunnable);
         handler.removeCallbacks(expiryRunnable);
     }
@@ -1547,8 +1549,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     /**
-     * Opens one unvisited card when the target window is a grid. Returns true when the grid was
-     * handled so the caller must not count a feed swipe. A full-screen player returns false.
+     * Opens one unvisited card when the target window is a grid. Returns true only when a card
+     * open or an uncounted list scroll actually started, so the caller may cancel the feed swipe.
+     * Misclassified grids, failed clicks, and exhausted scroll budgets return false so the normal
+     * swipe loop can still increment {@code activeVideos} and advance platforms.
      */
     private boolean tryEnterListCard() {
         if (runner == null || !canAct() || listEntryInFlight || watchingListDetail) {
@@ -1558,13 +1562,15 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         try {
             FeedLayoutPolicy.Decision decision = FeedLayoutPolicy.classify(
                     snapshot.screenWidth, snapshot.screenHeight, snapshot.cards, openedListCardKeys);
-            if (decision.kind != FeedLayoutPolicy.Kind.CARD_GRID) {
+            ListSwipeGatePolicy.Action gate = ListSwipeGatePolicy.choose(
+                    decision.kind, decision.openSourceIndex, listScrollsWithoutCard);
+            if (gate == ListSwipeGatePolicy.Action.FALL_THROUGH) {
                 return false;
             }
-            if (decision.openSourceIndex >= 0) {
+            if (gate == ListSwipeGatePolicy.Action.OPEN_CARD) {
                 if (!FeedLayoutActions.clickCard(snapshot, decision.openSourceIndex)) {
-                    Diagnostics.info(this, "列表卡片点击未被接受，不改用返回键，也不把这次计为上滑。");
-                    return true;
+                    Diagnostics.info(this, "列表卡片点击未被接受，继续原来的上滑，避免卡住无法切平台。");
+                    return ListSwipeGatePolicy.blocksSwipeAfterFailedOpen();
                 }
                 if (!decision.openKey.isEmpty()) {
                     openedListCardKeys.add(decision.openKey);
@@ -1575,10 +1581,11 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 Diagnostics.info(this, "列表页点进一条视频，停留仍用现有 10–30 秒计时。");
                 return true;
             }
-            if (listScrollsWithoutCard < 2) {
-                listScrollsWithoutCard++;
-                dispatchUncountedListScroll();
-                return true;
+            // SCROLL_FOR_MORE: only block the feed swipe when the scroll gesture starts.
+            listScrollsWithoutCard++;
+            if (!dispatchUncountedListScroll()) {
+                listScrollsWithoutCard = Math.max(0, listScrollsWithoutCard - 1);
+                return false;
             }
             return true;
         } finally {
@@ -1597,7 +1604,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                     snapshot.screenWidth, snapshot.screenHeight, snapshot.cards, openedListCardKeys);
             if (decision.kind == FeedLayoutPolicy.Kind.CARD_GRID) {
                 Diagnostics.info(this, "点进卡片后仍是列表，不按返回键，避免退出应用。");
-                tryEnterListCard();
+                if (!tryEnterListCard()) {
+                    // No open/scroll started: resume the feed swipe so quota can still advance.
+                    scheduleNext();
+                }
                 return;
             }
             watchingListDetail = true;
@@ -1623,8 +1633,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 if (stillGrid) {
                     watchingListDetail = false;
                     listReturnAttempts = 0;
-                    tryEnterListCard();
-                    return true;
+                    // Only keep the swipe cancelled when a new open/scroll actually started.
+                    return tryEnterListCard();
                 }
                 return false;
             }
@@ -1719,12 +1729,17 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         }
     }
 
-    /** Scrolls a grid to reveal more cards. Does not increment activeVideos. */
-    private void dispatchUncountedListScroll() {
+    /**
+     * Scrolls a grid to reveal more cards. Does not increment activeVideos.
+     *
+     * @return true when the scroll gesture was accepted by the system
+     */
+    private boolean dispatchUncountedListScroll() {
         Rect bounds = swipeBounds();
         if (bounds == null) {
+            // Target window missing: same as a normal swipe miss — pause/wait, do not invent BACK.
             onTargetLeft();
-            return;
+            return false;
         }
         Path path = new Path();
         float x = bounds.exactCenterX();
@@ -1742,7 +1757,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 }
                 gestureInFlight = false;
                 if (canAct() && !watchingListDetail) {
-                    tryEnterListCard();
+                    if (!tryEnterListCard()) {
+                        // Scroll did not open a card and the gate fell through: keep counting.
+                        scheduleNext();
+                    }
                 }
             }
 
@@ -1752,11 +1770,16 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                     return;
                 }
                 gestureInFlight = false;
+                if (canAct() && !watchingListDetail) {
+                    scheduleNext();
+                }
             }
         }, handler);
         if (dispatched) {
             gestureInFlight = true;
+            return true;
         }
+        return false;
     }
 
     private FeedLayoutActions.Snapshot inspectFeed() {
