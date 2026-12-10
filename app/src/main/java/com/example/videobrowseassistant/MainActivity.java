@@ -836,7 +836,10 @@ public class MainActivity extends Activity implements PageHost {
             Toast.makeText(context, R.string.platform_deferred, Toast.LENGTH_SHORT).show();
             return false;
         }
-        Intent launch = context.getPackageManager().getLaunchIntentForPackage(packageName);
+        Intent launch = PlatformLaunchIntent.forPackage(context.getPackageManager(), packageName);
+        if (launch == null) {
+            launch = PlatformLaunchIntent.xhsHomeFallback(packageName);
+        }
         if (launch == null) {
             Diagnostics.error(context, "无法打开 " + Platform.labelFor(packageName) + "：系统没有提供启动入口。");
             Toast.makeText(context, R.string.toast_no_launch_entry, Toast.LENGTH_SHORT).show();

@@ -78,10 +78,18 @@ final class CloneChooserPolicy {
         String compact = text.replaceAll("\\s+", "");
         if (compact.contains("选择要打开的应用")
                 || compact.contains("选择要使用的应用")
-                || compact.contains("请选择要打开")) {
+                || compact.contains("请选择要打开")
+                || compact.contains("打开方式")
+                || compact.contains("选择打开方式")
+                || compact.contains("使用以下方式打开")
+                || compact.contains("请选择一个应用")
+                || compact.contains("选择一个应用")) {
             return true;
         }
-        return compact.toLowerCase(Locale.ROOT).contains("chooseapptoopen");
+        String lower = compact.toLowerCase(Locale.ROOT);
+        return lower.contains("chooseapptoopen")
+                || lower.contains("openwith")
+                || lower.contains("completeactionusing");
     }
 
     static String canonicalAppLabel(String raw) {
@@ -130,8 +138,8 @@ final class CloneChooserPolicy {
         if (!isChooserTitle(visibleText) || icons == null) {
             return Decision.none();
         }
-        if (windowPackage == null || windowPackage.isEmpty()
-                || windowPackage.equals(targetPackage) || windowPackage.equals(ownPackage)) {
+        if (windowPackage != null
+                && (windowPackage.equals(targetPackage) || windowPackage.equals(ownPackage))) {
             return Decision.none();
         }
         if (screenWidth < 200 || screenHeight < 400) {

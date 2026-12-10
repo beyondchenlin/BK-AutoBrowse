@@ -16,7 +16,7 @@ import java.util.List;
 final class CloneChooserActions {
     private static final int MAX_NODES = 80;
     private static final int MAX_TEXTS = 24;
-    private static final int MAX_ICONS = 6;
+    private static final int MAX_ICONS = 16;
 
     static final class Target {
         final AccessibilityNodeInfo node;
@@ -77,7 +77,7 @@ final class CloneChooserActions {
         pending.add(AccessibilityNodeInfo.obtain(root));
         int visited = 0;
         Rect bounds = new Rect();
-        while (!pending.isEmpty() && visited < MAX_NODES && iconNodes.size() < MAX_ICONS) {
+        while (!pending.isEmpty() && visited < MAX_NODES) {
             AccessibilityNodeInfo node = pending.removeFirst();
             visited++;
             try {
@@ -88,7 +88,7 @@ final class CloneChooserActions {
                 if (!label.isEmpty() && texts.size() < MAX_TEXTS) {
                     texts.add(label);
                 }
-                if (node.isClickable()) {
+                if (node.isClickable() && iconNodes.size() < MAX_ICONS) {
                     node.getBoundsInScreen(bounds);
                     String iconLabel = label.isEmpty() ? childLabel(node) : label;
                     if (!iconLabel.isEmpty()) {

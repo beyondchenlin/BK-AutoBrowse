@@ -115,4 +115,12 @@ public class CloneChooserPolicyTest {
                                                 String label) {
         return new CloneChooserPolicy.Icon(left, top, right, bottom, label);
     }
+
+    @Test
+    public void openMethodTitleWithTwoXiaohongshuIconsIsACloneChooser() {
+        CloneChooserPolicy.Decision decision = evaluate("打开方式", icons("小红书", "小红书(分身)"),
+                CloneChooserPolicy.Side.UNSET, true);
+        assertTrue(decision.click);
+    }
+
 }
