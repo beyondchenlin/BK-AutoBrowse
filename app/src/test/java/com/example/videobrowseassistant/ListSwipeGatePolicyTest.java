@@ -50,6 +50,11 @@ public class ListSwipeGatePolicyTest {
     }
 
     @Test
+    public void successfulListAttemptMustNotCancelFeedSwipe() {
+        assertFalse(ListSwipeGatePolicy.successfulListAttemptCancelsFeedSwipe());
+    }
+
+    @Test
     public void quotaMetAdvancesAndExposesNextUnfinishedPlatformPackage() {
         SessionRunner runner = new SessionRunner(QUEUE, 1_000L, 2, 0, 0, 0, 0,
                 ContentTargeting.Config.disabled(), 0);

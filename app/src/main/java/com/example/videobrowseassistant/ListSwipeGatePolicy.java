@@ -46,4 +46,14 @@ final class ListSwipeGatePolicy {
     static boolean blocksSwipeAfterFailedOpen() {
         return false;
     }
+
+    /**
+     * A successful card click or list scroll also must not cancel the counted feed swipe.
+     * Xiaohongshu / Bilibili grids can keep offering cards, so cancelling the swipe leaves
+     * {@code activeVideos} short of quota; the 90s no-progress watchdog then treats the
+     * platform as stuck and the exception path skips it instead of switching after a full count.
+     */
+    static boolean successfulListAttemptCancelsFeedSwipe() {
+        return false;
+    }
 }

@@ -102,6 +102,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private final LinkedHashSet<String> openedListCardKeys = new LinkedHashSet<>();
     private boolean watchingListDetail;
     private boolean listEntryInFlight;
+    /** One extra launch after a 15s switch timeout, before the exception path may skip. */
+    private boolean switchLaunchRetried;
     private int listScrollsWithoutCard;
     private int listReturnAttempts;
     /** True only after this service started a return from a list-opened detail. */
@@ -163,6 +165,21 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 && !targetInForeground
                 && SessionStore.isRunning(preferences)
                 && !InteractionSession.isPaused(preferences)) {
+            // The next app can already be on screen even if no window event marked it
+            // foreground. Do not skip it in that case.
+            if (isTargetApplicationWindowPresent()) {
+                Diagnostics.info(this, "切换超时检查时，窗口列表里已有 "
+                        + Platform.labelFor(failedPackage) + "，不跳过，继续上滑。");
+                onTargetEvent();
+                return;
+            }
+            if (!switchLaunchRetried && launchTargetPackage(failedPackage)) {
+                switchLaunchRetried = true;
+                Diagnostics.info(this, "切换后 15 秒未确认前台，已再打开一次 "
+                        + Platform.labelFor(failedPackage) + "，暂不跳过。");
+                return;
+            }
+            switchLaunchRetried = false;
             handlePlatformException("切换后 15 秒未进入前台：" + Platform.labelFor(failedPackage));
         }
     };
@@ -484,6 +501,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         // content identity — real feeds often lack comment/like/title chrome (UNKNOWN).
         boolean enteredTarget = !targetInForeground;
         targetInForeground = true;
+        switchLaunchRetried = false;
         cancelAppSwitchTimeout();
         if (gestureInFlight) {
             // Foreground is recorded and the switch timeout cancelled above; do not schedule
@@ -514,18 +532,14 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                         + "命中后仍会随机等待 10–30 秒再上滑；上滑前可自动点赞、收藏或发评论。");
             }
         }
-        if (listEntryInFlight) {
-            return;
-        }
-        if (!watchingListDetail && !gestureInFlight && !engagementBusy) {
+        // A list-card click still in flight must not skip scheduling the feed swipe.
+        // Successful card opens used to cancel that timer, so the watched count never
+        // reached the quota and the platform was later treated as stuck and skipped.
+        if (!watchingListDetail && !gestureInFlight && !engagementBusy && !listEntryInFlight) {
             long probedAt = android.os.SystemClock.uptimeMillis();
             if (enteredTarget || probedAt - lastListProbeAt > 900L) {
                 lastListProbeAt = probedAt;
-                if (tryEnterListCard()) {
-                    cancelPendingSwipe();
-                    cancelContentAnalysis();
-                    return;
-                }
+                tryEnterListCard();
             }
         }
         if (runner.targetingEnabled()) {
@@ -1016,9 +1030,16 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (!canAct()) {
             return;
         }
-        // A card grid is not a vertical feed. Enter one video before like / swipe counting.
-        if (!watchingListDetail && !listEntryInFlight && tryEnterListCard()) {
-            return;
+        // A card grid is not a vertical feed. Try to enter one video, but this swipe
+        // timer has already fired: do not drop the counted feed swipe just because a
+        // card click or list scroll started. A list scroll uses the gesture channel,
+        // so if it is in flight, re-arm the feed swipe instead of dispatching now.
+        if (!watchingListDetail && !listEntryInFlight) {
+            tryEnterListCard();
+            if (gestureInFlight) {
+                scheduleNext();
+                return;
+            }
         }
         cancelPendingEngagement();
         int ordinal = EngagementPlan.currentVideoOrdinal(preferences);
@@ -1656,8 +1677,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                     snapshot.screenWidth, snapshot.screenHeight, snapshot.cards, openedListCardKeys);
             if (decision.kind == FeedLayoutPolicy.Kind.CARD_GRID) {
                 Diagnostics.info(this, "点进卡片后仍是列表，不按返回键，避免退出应用。");
-                if (!tryEnterListCard()) {
-                    // No open/scroll started: resume the feed swipe so quota can still advance.
+                tryEnterListCard();
+                // Even if another card click started, keep the feed-swipe timer so the
+                // quota can be reached and the next platform can be opened.
+                if (!swipeScheduled) {
                     scheduleNext();
                 }
                 return;
@@ -1690,8 +1713,12 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 if (stillGrid) {
                     watchingListDetail = false;
                     listReturnAttempts = 0;
-                    // Only keep the swipe cancelled when a new open/scroll actually started.
-                    return tryEnterListCard();
+                    // Back on the list: try a card, but do not consume this feed swipe.
+                    tryEnterListCard();
+                    if (gestureInFlight && !swipeScheduled) {
+                        scheduleNext();
+                    }
+                    return false;
                 }
                 return false;
             }
@@ -1759,9 +1786,11 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (outcome == SessionRunner.SwipeOutcome.CONTINUE
                 && runner != null
                 && SessionStore.isRunning(preferences)
-                && targetInForeground
-                && !tryEnterListCard()) {
-            scheduleNext();
+                && targetInForeground) {
+            tryEnterListCard();
+            if (!swipeScheduled) {
+                scheduleNext();
+            }
         }
     }
 
@@ -1814,8 +1843,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 }
                 gestureInFlight = false;
                 if (canAct() && !watchingListDetail) {
-                    if (!tryEnterListCard()) {
-                        // Scroll did not open a card and the gate fell through: keep counting.
+                    tryEnterListCard();
+                    if (!swipeScheduled) {
                         scheduleNext();
                     }
                 }
