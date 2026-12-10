@@ -86,9 +86,11 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private boolean commentSurfaceTouched;
     private int commentFillAttempts;
     private int commentDismissAttempts;
+    private int platformPopupDismissAttempts;
     private static final long ENGAGEMENT_STEP_DELAY_MS = 900L;
     private static final long COMMENT_FILL_RETRY_DELAY_MS = 700L;
     private static final long COMMENT_DISMISS_DELAY_MS = 650L;
+    private static final long PLATFORM_POPUP_DISMISS_SETTLE_MS = 450L;
     private long lastProgressAtElapsedMs;
     private int consecutiveGestureFailures;
     private boolean noProgressWatchdogScheduled;
@@ -916,6 +918,27 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (!canAct()) {
             return;
         }
+        // Before arranging engagement / swipe: click a listed dismiss button if present.
+        // Do not wire handlePageState DIALOG stop into this loop; on failure keep existing
+        // 90s / 3-gesture anomaly paths.
+        if (PlatformPopupPolicy.allowsDismissAttempt(platformPopupDismissAttempts)
+                && tryDismissPlatformPopup()) {
+            platformPopupDismissAttempts++;
+            handler.postDelayed(() -> {
+                if (!canAct()) {
+                    return;
+                }
+                beginEngagementOrSwipeAfterPopupCheck();
+            }, PLATFORM_POPUP_DISMISS_SETTLE_MS);
+            return;
+        }
+        beginEngagementOrSwipeAfterPopupCheck();
+    }
+
+    private void beginEngagementOrSwipeAfterPopupCheck() {
+        if (!canAct()) {
+            return;
+        }
         cancelPendingEngagement();
         int ordinal = EngagementPlan.currentVideoOrdinal(preferences);
         if (!SwipeSchedulePolicy.shouldEngageOrdinal(ordinal, lastEngagedOrdinal)) {
@@ -931,6 +954,30 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         commentFillAttempts = 0;
         commentDismissAttempts = 0;
         runEngagementStep();
+    }
+
+    /**
+     * Clicks a common platform dismiss button when one is visible. Leaves our own comment /
+     * folder dismiss (CommentPanelPolicy top tap) unchanged. Never uses GLOBAL_ACTION_BACK.
+     */
+    private boolean tryDismissPlatformPopup() {
+        if (runner == null) {
+            return false;
+        }
+        AccessibilityNodeInfo root = obtainTargetApplicationRoot();
+        if (root == null) {
+            return false;
+        }
+        try {
+            PlatformPopupActions.Result result =
+                    PlatformPopupActions.dismissIfPresent(root, runner.targetPackage());
+            if (result.clicked) {
+                Diagnostics.info(this, "已点击平台弹窗关闭按钮「" + result.label + "」，随后继续上滑。");
+            }
+            return result.clicked;
+        } finally {
+            ContentScanner.recycle(root);
+        }
     }
 
     private void runEngagementStep() {
@@ -1260,6 +1307,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         engagementInFlight = false;
         cancelPendingEngagement();
         consecutiveGestureFailures = 0;
+        platformPopupDismissAttempts = 0;
         markProgressAndArmWatchdog();
         analyzedContentId = "";
         lastPageInspection = null;
@@ -1306,6 +1354,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         targetInForeground = false;
         gestureInFlight = false;
         consecutiveGestureFailures = 0;
+        platformPopupDismissAttempts = 0;
         String finishedLabel = Platform.labelFor(runner.targetPackage());
         if (skipped) {
             TaskStatsStore.recordPlatformSkipped(preferences);
@@ -1344,6 +1393,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         targetInForeground = false;
         gestureInFlight = false;
         consecutiveGestureFailures = 0;
+        platformPopupDismissAttempts = 0;
         actionEpoch++;
         analyzedContentId = "";
         boolean wasAlreadyRevisited = runner.hasUsedRevisit(runner.activeIndex());
@@ -1436,8 +1486,23 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return false;
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // Only revisit / DEFERRED_REOPEN_SELF clear the other app's task stack. Fresh opens and
+        // advancing to the next new platform keep NEW_TASK alone. activeVideos stay in SessionRunner.
+        boolean clearTask = runner != null && runner.clearTaskOnNextLaunch();
+        if (clearTask) {
+            launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        }
         try {
             startActivity(launch);
+            if (runner != null) {
+                runner.consumeClearTaskOnNextLaunch();
+            }
+            if (clearTask && runner != null) {
+                Diagnostics.info(this, "回头打开 " + Platform.labelFor(packageName)
+                        + "：已请求清空对方页面栈（FLAG_ACTIVITY_CLEAR_TASK），已刷条数保留为 "
+                        + runner.activeVideos() + "/" + runner.quota()
+                        + "。系统选择框不在对方栈内，清栈不一定能关掉它。");
+            }
             scheduleTargetEntryTimeout(packageName);
             return true;
         } catch (ActivityNotFoundException | SecurityException exception) {
@@ -1491,6 +1556,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         commentSurfaceTouched = false;
         commentFillAttempts = 0;
         commentDismissAttempts = 0;
+        platformPopupDismissAttempts = 0;
         applyEventTypes(false);
         releaseScreenWakeLock();
     }

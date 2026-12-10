@@ -91,6 +91,11 @@ final class SessionRunner {
     private final LinkedHashSet<Integer> settledIndices = new LinkedHashSet<>();
     private String lastTransitionDiagnostic = "";
     private ExceptionDisposition lastExceptionDisposition;
+    /**
+     * When true, the next {@code launchTargetPackage} should add {@code FLAG_ACTIVITY_CLEAR_TASK}.
+     * Set only by {@link #switchToRevisit}; cleared after consume or a fresh switch.
+     */
+    private boolean clearTaskOnNextLaunch;
 
     SessionRunner(List<String> queue, long startedAt, int quota, int activeIndex, int activeVideos,
                   int completedPlatforms, int skippedPlatforms, ContentTargeting.Config targeting,
@@ -438,6 +443,7 @@ final class SessionRunner {
         activeIndex = index;
         applyQuotaForActive();
         activeVideos = 0;
+        clearTaskOnNextLaunch = false;
         resetPlatformCounters();
     }
 
@@ -446,6 +452,9 @@ final class SessionRunner {
         applyQuotaForActive();
         activeVideos = Math.max(0, Math.min(quota, revisit.savedVideos));
         revisitUsed.add(revisit.index);
+        // Revisit / DEFERRED_REOPEN_SELF: clear the platform task stack on the next launch only.
+        // Preserves activeVideos; does not force-stop the other app.
+        clearTaskOnNextLaunch = true;
         resetPlatformCounters();
         lastTransitionDiagnostic = (lastTransitionDiagnostic.isEmpty() ? "" : lastTransitionDiagnostic + " ")
                 + "回头打开 " + packageLabel(activeIndex) + "，从第 " + (activeVideos + 1)
@@ -487,6 +496,21 @@ final class SessionRunner {
 
     ExceptionDisposition lastExceptionDisposition() {
         return lastExceptionDisposition;
+    }
+
+    /**
+     * Whether the next platform launch should clear that app's task stack (revisit / reopen-self).
+     * Fresh first opens and advancing to a new platform leave this false.
+     */
+    boolean clearTaskOnNextLaunch() {
+        return clearTaskOnNextLaunch;
+    }
+
+    /** Consumes the one-shot clear-task flag after a launch attempt. */
+    boolean consumeClearTaskOnNextLaunch() {
+        boolean clear = clearTaskOnNextLaunch;
+        clearTaskOnNextLaunch = false;
+        return clear;
     }
 
     /** Writes the progress that the UI and a reconnecting service read back. */

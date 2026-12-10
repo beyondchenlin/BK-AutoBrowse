@@ -300,6 +300,48 @@ public class SessionRunnerTest {
     }
 
     @Test
+    public void revisitLaunchRequestsClearTaskWhileFreshSwitchDoesNot() {
+        List<String> queue = Arrays.asList("com.ss.android.ugc.aweme", "tv.danmaku.bili");
+        SessionRunner runner = new SessionRunner(queue, 1_000L, 3, 0, 0, 0, 0,
+                ContentTargeting.Config.disabled(), 0);
+        assertFalse(runner.clearTaskOnNextLaunch());
+        runner.onSwipeCompleted(false, false);
+        assertTrue(runner.onException("卡住"));
+        // Switched to B freshly — must not clear B's task stack.
+        assertEquals("tv.danmaku.bili", runner.targetPackage());
+        assertFalse(runner.clearTaskOnNextLaunch());
+        assertFalse(runner.consumeClearTaskOnNextLaunch());
+
+        runner.onSwipeCompleted(false, false);
+        runner.onSwipeCompleted(false, false);
+        assertEquals(SessionRunner.SwipeOutcome.PLATFORM_COMPLETED, runner.onSwipeCompleted(false, false));
+        assertTrue(runner.advance(false));
+        // Revisit A — clear task once, keep saved progress.
+        assertEquals("com.ss.android.ugc.aweme", runner.targetPackage());
+        assertEquals(1, runner.activeVideos());
+        assertTrue(runner.clearTaskOnNextLaunch());
+        assertTrue(runner.consumeClearTaskOnNextLaunch());
+        assertFalse(runner.clearTaskOnNextLaunch());
+    }
+
+    @Test
+    public void deferredReopenSelfRequestsClearTaskAndKeepsActiveVideos() {
+        List<String> queue = Collections.singletonList("com.ss.android.ugc.aweme");
+        SessionRunner runner = new SessionRunner(queue, 1_000L, 5, 0, 0, 0, 0,
+                ContentTargeting.Config.disabled(), 0);
+        runner.onSwipeCompleted(false, false);
+        runner.onSwipeCompleted(false, false);
+        assertEquals(2, runner.activeVideos());
+        assertTrue(runner.onException("唯一平台卡死"));
+        assertEquals(SessionRunner.ExceptionDisposition.DEFERRED_REOPEN_SELF,
+                runner.lastExceptionDisposition());
+        assertEquals(2, runner.activeVideos());
+        assertTrue(runner.clearTaskOnNextLaunch());
+        assertTrue(runner.consumeClearTaskOnNextLaunch());
+        assertFalse(runner.clearTaskOnNextLaunch());
+    }
+
+    @Test
     public void singlePlatformExceptionReopensOnceThenFinishesOnSecondFailure() {
         List<String> queue = Collections.singletonList("com.ss.android.ugc.aweme");
         SessionRunner runner = new SessionRunner(queue, 1_000L, 3, 0, 0, 0, 0,
