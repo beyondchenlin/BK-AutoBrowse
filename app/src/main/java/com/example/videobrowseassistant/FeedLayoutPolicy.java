@@ -185,6 +185,13 @@ final class FeedLayoutPolicy {
                     card.bounds, screenWidth, screenHeight, card.label)) {
                 continue;
             }
+            // Publish-sheet rows (从相册选择 / 相机 / 写文字 / 取消) are never feed cards.
+            // Geometry-gated: a row in the lower part of the screen. A note card higher up whose
+            // title happens to be "直播" / "相册" / "文字" stays a normal card.
+            if (PublishSheetListPathPolicy.isPublishSheetRow(
+                    card.bounds, screenWidth, screenHeight, card.label)) {
+                continue;
+            }
             if (isContentSized(card.bounds, screenWidth, screenHeight)) {
                 sized.add(card);
             }

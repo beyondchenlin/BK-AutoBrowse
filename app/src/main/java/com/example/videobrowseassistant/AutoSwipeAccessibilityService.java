@@ -1038,6 +1038,45 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     /**
+     * Runs before every list-card path (onTargetEvent, beginEngagementOrSwipeAfterPopupCheck,
+     * list-scroll completion, confirm-entry, return-from-detail — all of which call
+     * {@link #tryEnterListCard()} — plus confirm-entry and return-from-detail directly).
+     *
+     * @return true when the Xiaohongshu publish sheet is on screen. In that case only
+     * {@code 取消} may be clicked (within the per-video dismiss budget); the caller must not
+     * open a list card, scroll the list, press Back, or cancel the pending feed swipe.
+     */
+    private boolean dismissPublishSheetBeforeListPath() {
+        if (runner == null) {
+            return false;
+        }
+        AccessibilityNodeInfo root = obtainTargetApplicationRoot();
+        if (root == null) {
+            return false;
+        }
+        try {
+            boolean sheet = PlatformPopupActions.detectPublishSheet(root, runner.targetPackage());
+            if (PublishSheetListPathPolicy.beforeListCardPath(sheet)
+                    != PublishSheetListPathPolicy.ListPathAction.DISMISS_PUBLISH_SHEET_ONLY) {
+                return false;
+            }
+            if (PublishSheetListPathPolicy.mayClickCancel(
+                    true, platformPopupDismissAttempts)) {
+                PlatformPopupActions.Result result =
+                        PlatformPopupActions.dismissIfPresent(root, runner.targetPackage());
+                if (result.clicked) {
+                    platformPopupDismissAttempts++;
+                    Diagnostics.info(this, "小红书发布面板在，列表路径只点「" + result.label
+                            + "」关闭，不点从相册选择/相机/写文字，随后继续原来的上滑。");
+                }
+            }
+            return true;
+        } finally {
+            ContentScanner.recycle(root);
+        }
+    }
+
+    /**
      * Clicks a common platform dismiss button when one is visible. Leaves our own comment /
      * folder dismiss (CommentPanelPolicy top tap) unchanged. Never uses GLOBAL_ACTION_BACK.
      */
@@ -1558,6 +1597,11 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (runner == null || !canAct() || listEntryInFlight || watchingListDetail) {
             return false;
         }
+        if (dismissPublishSheetBeforeListPath()) {
+            // Sheet present: 取消 was the only click considered. No card open, no list scroll,
+            // and the feed swipe is not blocked, so counting and platform advance continue.
+            return PublishSheetListPathPolicy.listPathTakesOverAfterPublishSheet();
+        }
         FeedLayoutActions.Snapshot snapshot = inspectFeed();
         try {
             FeedLayoutPolicy.Decision decision = FeedLayoutPolicy.classify(
@@ -1598,6 +1642,14 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (!canAct()) {
             return;
         }
+        if (dismissPublishSheetBeforeListPath()) {
+            // The "detail" seen after a card click is the publish sheet, not a video.
+            // Do not mark a list detail; continue the normal swipe wait.
+            if (!swipeScheduled) {
+                scheduleNext();
+            }
+            return;
+        }
         FeedLayoutActions.Snapshot snapshot = inspectFeed();
         try {
             FeedLayoutPolicy.Decision decision = FeedLayoutPolicy.classify(
@@ -1620,6 +1672,11 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
     /** @return true when a return toward the list was started and the swipe must wait */
     private boolean beginReturnFromListDetail() {
+        if (dismissPublishSheetBeforeListPath()) {
+            // Publish sheet over a list detail: close it with 取消 only, never with Back.
+            // Returning false lets the caller continue the normal swipe.
+            return false;
+        }
         FeedLayoutActions.Snapshot snapshot = inspectFeed();
         try {
             FeedLayoutPolicy.Decision layout = FeedLayoutPolicy.classify(
