@@ -199,6 +199,10 @@ final class VisionClickProtocol {
                 || pixelX > allowedRight - inset || pixelY > allowedBottom - inset) {
             return ParseResult.invalid("outside-window");
         }
+        if (BottomChromePolicy.isForbiddenVisionTap(
+                pixelX, pixelY, allowedLeft, allowedTop, allowedRight, allowedBottom)) {
+            return ParseResult.invalid("bottom-chrome");
+        }
         return new ParseResult(new Point(pixelX, pixelY), "");
     }
 

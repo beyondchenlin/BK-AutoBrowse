@@ -180,6 +180,11 @@ final class FeedLayoutPolicy {
             if (card == null || card.bounds == null || !card.bounds.valid()) {
                 continue;
             }
+            // Bottom tabs and the center "+" / publish FAB are never feed cards.
+            if (BottomChromePolicy.isForbiddenFeedCard(
+                    card.bounds, screenWidth, screenHeight, card.label)) {
+                continue;
+            }
             if (isContentSized(card.bounds, screenWidth, screenHeight)) {
                 sized.add(card);
             }

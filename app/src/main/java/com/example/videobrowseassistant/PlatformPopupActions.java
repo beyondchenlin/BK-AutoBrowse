@@ -8,6 +8,9 @@ import java.util.Deque;
 /**
  * Walks the accessibility tree for a safe platform-popup dismiss button and clicks it.
  * Recycles every node it allocates except the caller's root.
+ *
+ * <p>When a Xiaohongshu-style publish sheet is present, only {@code 取消} is clicked — never
+ * album / camera / write-text entries.</p>
  */
 final class PlatformPopupActions {
     static final class Result {
@@ -54,6 +57,7 @@ final class PlatformPopupActions {
         if (root == null || expectedPackage == null || expectedPackage.isEmpty()) {
             return null;
         }
+        boolean publishSheet = detectPublishSheet(root, expectedPackage);
         Deque<AccessibilityNodeInfo> pending = new ArrayDeque<>();
         pending.add(AccessibilityNodeInfo.obtain(root));
         int visited = 0;
@@ -70,7 +74,8 @@ final class PlatformPopupActions {
                     node.isEnabled(),
                     node.isClickable(),
                     node.getText(),
-                    node.getContentDescription())) {
+                    node.getContentDescription(),
+                    publishSheet)) {
                 while (!pending.isEmpty()) {
                     ContentScanner.recycle(pending.removeFirst());
                 }
@@ -89,6 +94,56 @@ final class PlatformPopupActions {
             ContentScanner.recycle(pending.removeFirst());
         }
         return null;
+    }
+
+    /** Scans visible labels to decide whether the Xiaohongshu publish sheet is on screen. */
+    static boolean detectPublishSheet(AccessibilityNodeInfo root, String expectedPackage) {
+        if (root == null || expectedPackage == null || expectedPackage.isEmpty()) {
+            return false;
+        }
+        boolean hasCancel = false;
+        boolean hasEntry = false;
+        Deque<AccessibilityNodeInfo> pending = new ArrayDeque<>();
+        pending.add(AccessibilityNodeInfo.obtain(root));
+        int visited = 0;
+        while (!pending.isEmpty() && visited < PageStructure.MAX_NODES) {
+            AccessibilityNodeInfo node = pending.removeFirst();
+            visited++;
+            try {
+                if (node.getPackageName() == null
+                        || !expectedPackage.equals(node.getPackageName().toString())
+                        || !node.isVisibleToUser()) {
+                    continue;
+                }
+                if (PlatformPopupPolicy.isCancelDismissLabel(node.getText())
+                        || PlatformPopupPolicy.isCancelDismissLabel(node.getContentDescription())) {
+                    hasCancel = true;
+                }
+                if (PlatformPopupPolicy.isPublishEntryLabel(node.getText())
+                        || PlatformPopupPolicy.isPublishEntryLabel(node.getContentDescription())) {
+                    hasEntry = true;
+                }
+                if (PlatformPopupPolicy.looksLikePublishSheet(hasCancel, hasEntry)) {
+                    while (!pending.isEmpty()) {
+                        ContentScanner.recycle(pending.removeFirst());
+                    }
+                    return true;
+                }
+                int children = Math.min(node.getChildCount(), PageStructure.MAX_CHILDREN);
+                for (int index = 0; index < children; index++) {
+                    AccessibilityNodeInfo child = node.getChild(index);
+                    if (child != null) {
+                        pending.addLast(child);
+                    }
+                }
+            } finally {
+                ContentScanner.recycle(node);
+            }
+        }
+        while (!pending.isEmpty()) {
+            ContentScanner.recycle(pending.removeFirst());
+        }
+        return PlatformPopupPolicy.looksLikePublishSheet(hasCancel, hasEntry);
     }
 
     private static String firstNonEmpty(String first, String second) {

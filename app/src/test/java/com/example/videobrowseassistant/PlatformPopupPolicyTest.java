@@ -63,4 +63,11 @@ public class PlatformPopupPolicyTest {
                 PlatformPopupPolicy.MAX_DISMISS_ATTEMPTS_PER_VIDEO));
         assertEquals(9, PlatformPopupPolicy.dismissLabelsForTest().size());
     }
+
+    @Test
+    public void rejectsPublishEntryLabelsAsDismiss() {
+        assertFalse(PlatformPopupPolicy.isDismissLabel("从相册选择"));
+        assertFalse(PlatformPopupPolicy.isDismissLabel("写文字"));
+        assertTrue(PlatformPopupPolicy.isPublishEntryLabel("拍摄与直播"));
+    }
 }

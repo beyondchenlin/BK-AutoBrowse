@@ -1,5 +1,6 @@
 package com.example.videobrowseassistant;
 
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -51,6 +52,11 @@ final class EngagementActions {
         if (root == null || expectedPackage == null || expectedPackage.isEmpty()) {
             return scan;
         }
+        Rect screen = new Rect();
+        root.getBoundsInScreen(screen);
+        int screenWidth = screen.width();
+        int screenHeight = screen.height();
+        Rect bounds = new Rect();
         Deque<AccessibilityNodeInfo> pending = new ArrayDeque<>();
         // Root is owned by the caller; children we obtain must be recycled or kept in Scan.
         pending.add(AccessibilityNodeInfo.obtain(root));
@@ -74,6 +80,21 @@ final class EngagementActions {
                     }
                 }
                 CharSequence description = firstLabel(node);
+                node.getBoundsInScreen(bounds);
+                String labelText = description == null ? "" : description.toString();
+                // Bottom nav / center publish "+" must never become like / favorite / send.
+                if (BottomChromePolicy.isForbiddenEngagementTarget(
+                        bounds.left, bounds.top, bounds.right, bounds.bottom,
+                        screenWidth, screenHeight, labelText)) {
+                    int chromeChildren = Math.min(node.getChildCount(), PageStructure.MAX_CHILDREN);
+                    for (int index = 0; index < chromeChildren; index++) {
+                        AccessibilityNodeInfo child = node.getChild(index);
+                        if (child != null) {
+                            pending.addLast(child);
+                        }
+                    }
+                    continue;
+                }
                 CharSequence state = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
                         ? node.getStateDescription() : null;
                 EngagementLabels.Control control = EngagementLabels.classify(description, state);

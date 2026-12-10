@@ -12,7 +12,8 @@ import java.util.Set;
  *
  * <p>Does not stop the session when a dialog is present; the swipe loop decides whether to click
  * and then continues. Labels that would exit the app or send a comment are never treated as
- * dismiss controls.</p>
+ * dismiss controls. Xiaohongshu's publish sheet ({@code 从相册选择} / {@code 相机} /
+ * {@code 写文字} / {@code 取消}) is recognized so only {@code 取消} is clicked.</p>
  */
 final class PlatformPopupPolicy {
     /** Exact labels (after {@link #normalizeLabel}) that may be clicked to close a popup. */
@@ -53,6 +54,20 @@ final class PlatformPopupPolicy {
                     "确定退出"
             )));
 
+    /** Publish-sheet entry points: never click these; only {@code 取消} closes the sheet. */
+    private static final Set<String> PUBLISH_ENTRY_LABELS = Collections.unmodifiableSet(
+            new LinkedHashSet<>(Arrays.asList(
+                    "从相册选择",
+                    "相册",
+                    "相机",
+                    "拍摄与直播",
+                    "拍摄",
+                    "写文字",
+                    "文字",
+                    "发图文",
+                    "直播"
+            )));
+
     static final int MAX_DISMISS_ATTEMPTS_PER_VIDEO = 2;
 
     private PlatformPopupPolicy() {
@@ -78,6 +93,9 @@ final class PlatformPopupPolicy {
                 || UNSAFE_LABELS.contains(label.toLowerCase(Locale.ROOT))) {
             return false;
         }
+        if (isPublishEntryLabel(label)) {
+            return false;
+        }
         if (DISMISS_LABELS.contains(label)) {
             return true;
         }
@@ -93,14 +111,67 @@ final class PlatformPopupPolicy {
                 || "dismiss".equals(lower);
     }
 
+    /** Xiaohongshu-style compose entry labels; never clicked. */
+    static boolean isPublishEntryLabel(CharSequence raw) {
+        String label = normalizeLabel(raw);
+        if (label.isEmpty()) {
+            return false;
+        }
+        if (PUBLISH_ENTRY_LABELS.contains(label)) {
+            return true;
+        }
+        String lower = label.toLowerCase(Locale.ROOT);
+        return "choose from album".equals(lower)
+                || "photo album".equals(lower)
+                || "camera".equals(lower)
+                || "shoot".equals(lower)
+                || "write text".equals(lower)
+                || "text".equals(lower)
+                || "live".equals(lower);
+    }
+
+    /** Cancel / 取消 only — the sole safe close for a publish sheet. */
+    static boolean isCancelDismissLabel(CharSequence raw) {
+        String label = normalizeLabel(raw);
+        if (label.isEmpty() || isPublishEntryLabel(label) || UNSAFE_LABELS.contains(label)) {
+            return false;
+        }
+        if ("取消".equals(label)) {
+            return true;
+        }
+        return "cancel".equals(label.toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * Publish compose sheet: cancel plus at least one compose entry (album / camera / text).
+     * Ordinary tip dialogs that only show 取消 are not treated as a publish sheet.
+     */
+    static boolean looksLikePublishSheet(boolean hasCancel, boolean hasAlbumOrCameraOrText) {
+        return hasCancel && hasAlbumOrCameraOrText;
+    }
+
     /**
      * Whether the accessibility node should be clicked as a dismiss control.
      * Only the button itself: must be visible, enabled, clickable, and carry a dismiss label.
+     * When a publish sheet is showing, only {@code 取消}/{@code cancel} is allowed.
      */
     static boolean shouldClickDismiss(boolean visibleToUser, boolean enabled, boolean clickable,
                                       CharSequence text, CharSequence contentDescription) {
+        return shouldClickDismiss(visibleToUser, enabled, clickable, text, contentDescription,
+                false);
+    }
+
+    static boolean shouldClickDismiss(boolean visibleToUser, boolean enabled, boolean clickable,
+                                      CharSequence text, CharSequence contentDescription,
+                                      boolean publishSheetVisible) {
         if (!visibleToUser || !enabled || !clickable) {
             return false;
+        }
+        if (isPublishEntryLabel(text) || isPublishEntryLabel(contentDescription)) {
+            return false;
+        }
+        if (publishSheetVisible) {
+            return isCancelDismissLabel(text) || isCancelDismissLabel(contentDescription);
         }
         return isDismissLabel(text) || isDismissLabel(contentDescription);
     }

@@ -102,6 +102,17 @@ public class VisionClickProtocolTest {
         assertFalse(VisionClickPolicy.keepWaitingForUser(true, false));
     }
 
+
+    @Test
+    public void bottomChromeTapsFailClosed() {
+        VisionClickProtocol.ParseResult bottom = VisionClickProtocol.parse(
+                "{\"click\":{\"space\":\"normalized\",\"x\":0.50,\"y\":0.92}}",
+                SCREEN_W, SCREEN_H, LEFT, TOP, RIGHT, BOTTOM);
+        assertFalse(bottom.accepted());
+        assertNull(bottom.point);
+        assertEquals("bottom-chrome", bottom.error);
+    }
+
     private static void assertInvalid(String response) {
         VisionClickProtocol.ParseResult result = VisionClickProtocol.parse(
                 response, SCREEN_W, SCREEN_H, LEFT, TOP, RIGHT, BOTTOM);
