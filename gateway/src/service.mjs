@@ -1,5 +1,14 @@
 import { defaultProfileDocument } from "./profile-store.mjs";
-import { parseProviderResponse, ProtocolError, normalizeGenerationRequest, buildProviderRequest } from "./protocol.mjs";
+import {
+  parseProviderResponse,
+  ProtocolError,
+  normalizeGenerationRequest,
+  buildProviderRequest,
+  normalizeVisionClickRequest,
+  buildVisionProviderRequest,
+  parseVisionProviderContent,
+  visionClickResponse,
+} from "./protocol.mjs";
 import { getSafetyTerms } from "./safety-terms.mjs";
 import { MemoryStateStore } from "./state-store.mjs";
 import { EnvTokenVerifier } from "./token-verifier.mjs";
@@ -181,6 +190,68 @@ export class CommentGatewayService {
     });
     await this.rememberIdempotentResponse(auth.subject, request.requestId, result);
     return result;
+  }
+
+  /**
+   * One stuck-state vision click. A null click is a successful decline: the client must not tap.
+   * Comment generation is unchanged.
+   */
+  async locateClick({ authorization, profileId, body, remoteAddress }) {
+    const auth = await this.authenticate({
+      kind: "device",
+      verifier: this.tokenVerifier,
+      authorization,
+      remoteAddress,
+      notConfigured: error(503, "CLIENT_AUTH_NOT_CONFIGURED", "网关尚未配置设备鉴权。"),
+      unauthorized: error(401, "UNAUTHORIZED", "设备令牌无效或已过期。"),
+    });
+    if (auth.failure) {
+      return auth.failure;
+    }
+    let request;
+    try {
+      request = normalizeVisionClickRequest(body);
+    } catch (reason) {
+      if (reason instanceof ProtocolError) {
+        return error(reason.status, reason.code, reason.message);
+      }
+      return error(400, "INVALID_REQUEST", "请求无法处理。");
+    }
+    const limitError = await this.consumeRateLimit(auth.subject);
+    if (limitError) {
+      return limitError;
+    }
+    if (!this.providerConfigured()) {
+      return error(503, "MODEL_NOT_CONFIGURED", "网关尚未完成后台模型配置。");
+    }
+    const profileDocument = await this.store.read();
+    const selectedProfile = typeof profileId === "string" && profileDocument.profiles[profileId]
+      ? profileId : profileDocument.active_profile;
+    const profile = profileDocument.profiles[selectedProfile];
+    let providerResponse;
+    try {
+      providerResponse = await this.callProvider(buildVisionProviderRequest(request, profile));
+    } catch {
+      return error(504, "PROVIDER_UNAVAILABLE", "模型服务暂时不可用或超时。");
+    }
+    if (!providerResponse.ok) {
+      return error(providerResponse.status === 429 ? 429 : 502,
+        "PROVIDER_REJECTED", "模型服务未接受本次请求。");
+    }
+    let point;
+    try {
+      point = parseVisionProviderContent(await providerResponse.text(),
+        request.imageWidth, request.imageHeight);
+    } catch (reason) {
+      if (reason instanceof ProtocolError) {
+        return error(reason.status, reason.code, reason.message);
+      }
+      return error(502, "INVALID_PROVIDER_RESPONSE", "模型返回无法安全处理。");
+    }
+    return response(200, {
+      ...visionClickResponse(request.requestId, point),
+      provider_profile: selectedProfile,
+    });
   }
 
   async adminStatus(authorization, { remoteAddress } = {}) {

@@ -3,6 +3,8 @@ package com.example.videobrowseassistant;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
+import android.annotation.SuppressLint;
+import android.annotation.TargetApi;
 import android.app.KeyguardManager;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
@@ -10,20 +12,28 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.graphics.Path;
 import android.graphics.Rect;
+import android.hardware.HardwareBuffer;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.util.Base64;
+import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Executes the user-started session: waits for the current target app to be in the foreground,
@@ -87,6 +97,24 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private int commentFillAttempts;
     private int commentDismissAttempts;
     private int platformPopupDismissAttempts;
+    private final ExecutorService visionWorker = Executors.newSingleThreadExecutor(
+            runnable -> new Thread(runnable, "bk-vision-click"));
+    private final LinkedHashSet<String> openedListCardKeys = new LinkedHashSet<>();
+    private boolean watchingListDetail;
+    private boolean listEntryInFlight;
+    private int listScrollsWithoutCard;
+    private int listReturnAttempts;
+    /** True only after this service started a return from a list-opened detail. */
+    private boolean listBackMayExit;
+    /** True after that return left the app and a relaunch was already requested. */
+    private boolean listExitRecoveryLaunched;
+    private long lastListProbeAt;
+    private boolean cloneChoiceAppliedForLaunch;
+    private boolean clonePreferLeftThisLaunch;
+    private boolean visionAttemptedThisVisit;
+    private boolean visionInFlight;
+    /** Epoch of the vision attempt still allowed to tap or to take the exception path. */
+    private long visionEpoch = -1L;
     private static final long ENGAGEMENT_STEP_DELAY_MS = 900L;
     private static final long COMMENT_FILL_RETRY_DELAY_MS = 700L;
     private static final long COMMENT_DISMISS_DELAY_MS = 650L;
@@ -119,7 +147,15 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         analyzeCurrentContentIfAllowed();
     };
 
+    private final Runnable confirmListEntryRunnable = this::confirmListEntry;
+    private final Runnable verifyListReturnRunnable = this::verifyListReturn;
+    private final Runnable cloneChooserProbe = this::maybeClickCloneChooser;
+
     private final Runnable appSwitchTimeoutRunnable = () -> {
+        if (maybeClickCloneChooser()) {
+            scheduleTargetEntryTimeout(pendingLaunchPackage);
+            return;
+        }
         String failedPackage = pendingLaunchPackage;
         pendingLaunchPackage = "";
         if (runner != null && !failedPackage.isEmpty()
@@ -144,7 +180,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             scheduleNoProgressWatchdog(NO_PROGRESS_TIMEOUT_MS - idleMs);
             return;
         }
-        handlePlatformException("目标平台在前台超过 "
+        onPlatformStuck("目标平台在前台超过 "
                 + (NO_PROGRESS_TIMEOUT_MS / 1000L) + " 秒仍未完成一次上滑");
     };
 
@@ -215,6 +251,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             screenReceiverRegistered = false;
         }
         handler.removeCallbacksAndMessages(null);
+        visionWorker.shutdownNow();
         if (preferences != null) {
             SessionStore.stop(preferences, getString(R.string.summary_service_disconnected),
                     false, System.currentTimeMillis());
@@ -343,6 +380,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         lastPageInspection = null;
         lastPageInspectionAt = 0L;
         runner = restored;
+        resetSurfaceAssist();
         swipeCount = 0;
         engagementPhase = EngagementPlanner.Phase.LIKE;
         engagementInFlight = false;
@@ -364,7 +402,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         updateScreenWakeLock();
         handler.postDelayed(expiryRunnable, remaining);
         if (!InteractionSession.isPaused(preferences)) {
+            cloneChoiceAppliedForLaunch = false;
+            clonePreferLeftThisLaunch = swipeRandom.nextBoolean();
             scheduleTargetEntryTimeout(runner.targetPackage());
+            scheduleCloneChooserProbes();
         }
         notifications.invalidate();
         notifications.publish(preferences, progressMessage(reconnect
@@ -404,6 +445,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return;
         }
 
+        if (!targetInForeground && isForegroundTransitionEvent(event.getEventType())) {
+            maybeClickCloneChooser();
+        }
         String currentPackage = event.getPackageName() == null ? "" : event.getPackageName().toString();
         String targetPackage = runner.targetPackage();
         if (targetPackage.equals(currentPackage)) {
@@ -458,14 +502,30 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return;
         }
         if (enteredTarget) {
+            listExitRecoveryLaunched = false;
             engagementPhase = EngagementPlanner.Phase.LIKE;
             engagementInFlight = false;
             cancelPendingEngagement();
+            cancelCloneChooserProbes();
             markProgressAndArmWatchdog();
             notifications.publish(preferences, progressMessage(R.string.phase_in_foreground));
             if (runner.targetingEnabled()) {
                 Diagnostics.info(this, label + " 已在前台，正在等待当前页面文字用于本地内容定向。"
                         + "命中后仍会随机等待 10–30 秒再上滑；上滑前可自动点赞、收藏或发评论。");
+            }
+        }
+        if (listEntryInFlight) {
+            return;
+        }
+        if (!watchingListDetail && !gestureInFlight && !engagementBusy) {
+            long probedAt = android.os.SystemClock.uptimeMillis();
+            if (enteredTarget || probedAt - lastListProbeAt > 900L) {
+                lastListProbeAt = probedAt;
+                if (tryEnterListCard()) {
+                    cancelPendingSwipe();
+                    cancelContentAnalysis();
+                    return;
+                }
             }
         }
         if (runner.targetingEnabled()) {
@@ -480,6 +540,18 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     private void onTargetLeft() {
+        if (listBackMayExit && preferences != null && !InteractionSession.isPaused(preferences)) {
+            listBackMayExit = false;
+            recoverAccidentalListExit();
+            return;
+        }
+        listBackMayExit = false;
+        if (listExitRecoveryLaunched) {
+            // This leave event is the same exit already being relaunched. Do not pause-and-wait
+            // and do not cancel the entry timeout that the relaunch just armed.
+            targetInForeground = false;
+            return;
+        }
         boolean leftTarget = targetInForeground;
         targetInForeground = false;
         pageRecoveryPending = false;
@@ -858,6 +930,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         cancelContentAnalysis();
         cancelAppSwitchTimeout();
         cancelNoProgressWatchdog();
+        cancelCloneChooserProbes();
+        handler.removeCallbacks(confirmListEntryRunnable);
+        handler.removeCallbacks(verifyListReturnRunnable);
         handler.removeCallbacks(expiryRunnable);
     }
 
@@ -937,6 +1012,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
     private void beginEngagementOrSwipeAfterPopupCheck() {
         if (!canAct()) {
+            return;
+        }
+        // A card grid is not a vertical feed. Enter one video before like / swipe counting.
+        if (!watchingListDetail && !listEntryInFlight && tryEnterListCard()) {
             return;
         }
         cancelPendingEngagement();
@@ -1206,6 +1285,13 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (!canAct() || engagementScheduled) {
             return;
         }
+        if (watchingListDetail) {
+            if (beginReturnFromListDetail()) {
+                return;
+            }
+            // No safe in-app return. Do not press Back again; count this watch with a normal swipe.
+            watchingListDetail = false;
+        }
         // ClipPilot / SwipeLoopPolicy: only target-window bounds are required before swipe.
         // Missing content identity must not stop the loop.
         Rect bounds = swipeBounds();
@@ -1302,46 +1388,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 || InteractionSession.isPaused(preferences)) {
             return;
         }
-        swipeCount++;
-        engagementPhase = EngagementPlanner.Phase.LIKE;
-        engagementInFlight = false;
-        cancelPendingEngagement();
-        consecutiveGestureFailures = 0;
-        platformPopupDismissAttempts = 0;
-        markProgressAndArmWatchdog();
-        analyzedContentId = "";
-        lastPageInspection = null;
-        lastPageInspectionAt = 0L;
-        boolean videoCounted = !runner.targetingEnabled() || countsAsMatch;
-        SessionRunner.SwipeOutcome outcome = runner.onSwipeCompleted(countsAsMatch, scanLimitAfterSwipe);
-        if (videoCounted) {
-            TaskStatsStore.recordVideoCompleted(preferences);
-            EngagementPlan.recordVideoCompleted(preferences);
-        }
-        persistRunner();
-        if (swipeCount == 1) {
-            Diagnostics.info(this, "第一条上滑手势已被系统完成。");
-        }
-        switch (outcome) {
-            case PLATFORM_COMPLETED:
-                advanceToNextTask(false);
-                break;
-            case PLATFORM_SCAN_LIMIT:
-                Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
-                        + " 已达到内容定向扫描上限，未完成目标，已跳过该平台。");
-                advanceToNextTask(true);
-                break;
-            case CONTINUE:
-            default:
-                if (runner.targetingEnabled()) {
-                    notifications.publish(preferences, progressMessage(R.string.phase_waiting_next_content));
-                    scheduleContentAnalysis(CONTENT_ANALYSIS_DELAY_MS);
-                } else {
-                    notifications.publish(preferences, progressMessage(R.string.phase_running));
-                    scheduleRandomSwipe();
-                }
-                break;
-        }
+        recordWatchCompleted(countsAsMatch, scanLimitAfterSwipe, true);
     }
 
     // ---- Platform transitions ----------------------------------------------------------------
@@ -1351,6 +1398,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         cancelContentAnalysis();
         cancelAppSwitchTimeout();
         cancelNoProgressWatchdog();
+        resetSurfaceAssist();
         targetInForeground = false;
         gestureInFlight = false;
         consecutiveGestureFailures = 0;
@@ -1390,6 +1438,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         cancelContentAnalysis();
         cancelAppSwitchTimeout();
         cancelNoProgressWatchdog();
+        resetSurfaceAssist();
         targetInForeground = false;
         gestureInFlight = false;
         consecutiveGestureFailures = 0;
@@ -1450,7 +1499,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         Diagnostics.error(this, reason + "（连续失败 "
                 + consecutiveGestureFailures + "/" + MAX_CONSECUTIVE_GESTURE_FAILURES + "）。");
         if (consecutiveGestureFailures >= MAX_CONSECUTIVE_GESTURE_FAILURES) {
-            handlePlatformException("连续 " + MAX_CONSECUTIVE_GESTURE_FAILURES
+            onPlatformStuck("连续 " + MAX_CONSECUTIVE_GESTURE_FAILURES
                     + " 次上滑失败：" + reason);
             return;
         }
@@ -1480,7 +1529,596 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         noProgressWatchdogScheduled = false;
     }
 
+    private void resetSurfaceAssist() {
+        watchingListDetail = false;
+        listEntryInFlight = false;
+        listScrollsWithoutCard = 0;
+        listReturnAttempts = 0;
+        listBackMayExit = false;
+        listExitRecoveryLaunched = false;
+        lastListProbeAt = 0L;
+        openedListCardKeys.clear();
+        visionAttemptedThisVisit = false;
+        visionInFlight = false;
+        visionEpoch = -1L;
+        cancelCloneChooserProbes();
+        handler.removeCallbacks(confirmListEntryRunnable);
+        handler.removeCallbacks(verifyListReturnRunnable);
+    }
+
+    /**
+     * Opens one unvisited card when the target window is a grid. Returns true when the grid was
+     * handled so the caller must not count a feed swipe. A full-screen player returns false.
+     */
+    private boolean tryEnterListCard() {
+        if (runner == null || !canAct() || listEntryInFlight || watchingListDetail) {
+            return false;
+        }
+        FeedLayoutActions.Snapshot snapshot = inspectFeed();
+        try {
+            FeedLayoutPolicy.Decision decision = FeedLayoutPolicy.classify(
+                    snapshot.screenWidth, snapshot.screenHeight, snapshot.cards, openedListCardKeys);
+            if (decision.kind != FeedLayoutPolicy.Kind.CARD_GRID) {
+                return false;
+            }
+            if (decision.openSourceIndex >= 0) {
+                if (!FeedLayoutActions.clickCard(snapshot, decision.openSourceIndex)) {
+                    Diagnostics.info(this, "列表卡片点击未被接受，不改用返回键，也不把这次计为上滑。");
+                    return true;
+                }
+                if (!decision.openKey.isEmpty()) {
+                    openedListCardKeys.add(decision.openKey);
+                }
+                listEntryInFlight = true;
+                listScrollsWithoutCard = 0;
+                handler.postDelayed(confirmListEntryRunnable, 800L);
+                Diagnostics.info(this, "列表页点进一条视频，停留仍用现有 10–30 秒计时。");
+                return true;
+            }
+            if (listScrollsWithoutCard < 2) {
+                listScrollsWithoutCard++;
+                dispatchUncountedListScroll();
+                return true;
+            }
+            return true;
+        } finally {
+            snapshot.recycle();
+        }
+    }
+
+    private void confirmListEntry() {
+        listEntryInFlight = false;
+        if (!canAct()) {
+            return;
+        }
+        FeedLayoutActions.Snapshot snapshot = inspectFeed();
+        try {
+            FeedLayoutPolicy.Decision decision = FeedLayoutPolicy.classify(
+                    snapshot.screenWidth, snapshot.screenHeight, snapshot.cards, openedListCardKeys);
+            if (decision.kind == FeedLayoutPolicy.Kind.CARD_GRID) {
+                Diagnostics.info(this, "点进卡片后仍是列表，不按返回键，避免退出应用。");
+                tryEnterListCard();
+                return;
+            }
+            watchingListDetail = true;
+            listReturnAttempts = 0;
+            scheduleNext();
+        } finally {
+            snapshot.recycle();
+        }
+    }
+
+    /** @return true when a return toward the list was started and the swipe must wait */
+    private boolean beginReturnFromListDetail() {
+        FeedLayoutActions.Snapshot snapshot = inspectFeed();
+        try {
+            FeedLayoutPolicy.Decision layout = FeedLayoutPolicy.classify(
+                    snapshot.screenWidth, snapshot.screenHeight, snapshot.cards, openedListCardKeys);
+            boolean stillGrid = layout.kind == FeedLayoutPolicy.Kind.CARD_GRID;
+            boolean fullscreen = layout.kind == FeedLayoutPolicy.Kind.FULLSCREEN_PLAYER;
+            ListDetailNavigationPolicy.Action action = ListDetailNavigationPolicy.choose(
+                    true, stillGrid, fullscreen, snapshot.labeledBack != null,
+                    snapshot.topLeft != null, snapshot.commentSheetOpen, listReturnAttempts);
+            if (action == ListDetailNavigationPolicy.Action.NONE) {
+                if (stillGrid) {
+                    watchingListDetail = false;
+                    listReturnAttempts = 0;
+                    tryEnterListCard();
+                    return true;
+                }
+                return false;
+            }
+            listReturnAttempts++;
+            listBackMayExit = true;
+            boolean started;
+            if (action == ListDetailNavigationPolicy.Action.PRESS_BACK) {
+                started = performGlobalAction(GLOBAL_ACTION_BACK);
+            } else {
+                started = FeedLayoutActions.clickBackControl(snapshot, action);
+            }
+            if (!started) {
+                listBackMayExit = false;
+                listReturnAttempts = Math.max(0, listReturnAttempts - 1);
+                return false;
+            }
+            if (action == ListDetailNavigationPolicy.Action.PRESS_BACK) {
+                Diagnostics.info(this, "详情页没有返回控件，已确认是从列表点进的全屏播放，执行一次返回。");
+            } else {
+                Diagnostics.info(this, "已点应用内返回，回到列表后会计入已刷条数。");
+            }
+            handler.postDelayed(verifyListReturnRunnable, 800L);
+            return true;
+        } finally {
+            snapshot.recycle();
+        }
+    }
+
+    private void verifyListReturn() {
+        if (runner == null || !SessionStore.isRunning(preferences)) {
+            return;
+        }
+        if (InteractionSession.isPaused(preferences)) {
+            listBackMayExit = false;
+            return;
+        }
+        if (!targetInForeground || !isTargetApplicationWindowPresent()) {
+            if (listBackMayExit) {
+                listBackMayExit = false;
+                recoverAccidentalListExit();
+            }
+            return;
+        }
+        listBackMayExit = false;
+        FeedLayoutActions.Snapshot snapshot = inspectFeed();
+        boolean backOnGrid = false;
+        try {
+            FeedLayoutPolicy.Decision layout = FeedLayoutPolicy.classify(
+                    snapshot.screenWidth, snapshot.screenHeight, snapshot.cards, openedListCardKeys);
+            backOnGrid = layout.kind == FeedLayoutPolicy.Kind.CARD_GRID;
+        } finally {
+            snapshot.recycle();
+        }
+        if (!backOnGrid) {
+            watchingListDetail = false;
+            listReturnAttempts = 0;
+            scheduleNext();
+            return;
+        }
+        watchingListDetail = false;
+        listReturnAttempts = 0;
+        boolean countsAsMatch = runner.pendingSwipeCountsAsMatch();
+        boolean scanLimit = runner.scanLimitReachedAfterSwipe();
+        SessionRunner.SwipeOutcome outcome = recordWatchCompleted(countsAsMatch, scanLimit, false);
+        if (outcome == SessionRunner.SwipeOutcome.CONTINUE
+                && runner != null
+                && SessionStore.isRunning(preferences)
+                && targetInForeground
+                && !tryEnterListCard()) {
+            scheduleNext();
+        }
+    }
+
+    private void recoverAccidentalListExit() {
+        listExitRecoveryLaunched = true;
+        watchingListDetail = false;
+        listEntryInFlight = false;
+        listReturnAttempts = 0;
+        gestureInFlight = false;
+        targetInForeground = false;
+        actionEpoch++;
+        cancelPendingSwipe();
+        cancelContentAnalysis();
+        if (runner == null) {
+            return;
+        }
+        int kept = runner.activeVideos();
+        Diagnostics.info(this, "列表返回离开了目标应用，已刷 " + kept + "/" + runner.quota()
+                + " 保留，重新打开且不清空对方页面栈。");
+        if (!launchTargetPackage(runner.targetPackage(), false)) {
+            handlePlatformException("列表返回后无法重新打开：" + Platform.labelFor(runner.targetPackage()));
+        }
+    }
+
+    /** Scrolls a grid to reveal more cards. Does not increment activeVideos. */
+    private void dispatchUncountedListScroll() {
+        Rect bounds = swipeBounds();
+        if (bounds == null) {
+            onTargetLeft();
+            return;
+        }
+        Path path = new Path();
+        float x = bounds.exactCenterX();
+        path.moveTo(x, bounds.top + bounds.height() * 0.72f);
+        path.lineTo(x, bounds.top + bounds.height() * 0.42f);
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0L, 320L))
+                .build();
+        final long gestureEpoch = actionEpoch;
+        boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription gestureDescription) {
+                if (gestureEpoch != actionEpoch) {
+                    return;
+                }
+                gestureInFlight = false;
+                if (canAct() && !watchingListDetail) {
+                    tryEnterListCard();
+                }
+            }
+
+            @Override
+            public void onCancelled(GestureDescription gestureDescription) {
+                if (gestureEpoch != actionEpoch) {
+                    return;
+                }
+                gestureInFlight = false;
+            }
+        }, handler);
+        if (dispatched) {
+            gestureInFlight = true;
+        }
+    }
+
+    private FeedLayoutActions.Snapshot inspectFeed() {
+        if (runner == null) {
+            return FeedLayoutActions.Snapshot.empty();
+        }
+        AccessibilityNodeInfo root = obtainTargetApplicationRoot();
+        try {
+            return FeedLayoutActions.collect(root, runner.targetPackage());
+        } finally {
+            ContentScanner.recycle(root);
+        }
+    }
+
+    private SessionRunner.SwipeOutcome recordWatchCompleted(boolean countsAsMatch,
+                                                           boolean scanLimitAfterSwipe,
+                                                           boolean fromGesture) {
+        engagementPhase = EngagementPlanner.Phase.LIKE;
+        engagementInFlight = false;
+        cancelPendingEngagement();
+        consecutiveGestureFailures = 0;
+        platformPopupDismissAttempts = 0;
+        visionAttemptedThisVisit = false;
+        markProgressAndArmWatchdog();
+        analyzedContentId = "";
+        lastPageInspection = null;
+        lastPageInspectionAt = 0L;
+        boolean videoCounted = !runner.targetingEnabled() || countsAsMatch;
+        SessionRunner.SwipeOutcome outcome = runner.onSwipeCompleted(countsAsMatch, scanLimitAfterSwipe);
+        if (videoCounted) {
+            TaskStatsStore.recordVideoCompleted(preferences);
+            EngagementPlan.recordVideoCompleted(preferences);
+        }
+        persistRunner();
+        if (fromGesture) {
+            swipeCount++;
+            if (swipeCount == 1) {
+                Diagnostics.info(this, "第一条上滑手势已被系统完成。");
+            }
+        } else if (videoCounted) {
+            Diagnostics.info(this, "已从列表详情返回，本条计入已刷 "
+                    + runner.activeVideos() + "/" + runner.quota() + "。");
+        } else {
+            Diagnostics.info(this, "已从列表详情返回，本条未命中内容定向，不计入配额。");
+        }
+        switch (outcome) {
+            case PLATFORM_COMPLETED:
+                advanceToNextTask(false);
+                break;
+            case PLATFORM_SCAN_LIMIT:
+                Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
+                        + " 已达到内容定向扫描上限，未完成目标，已跳过该平台。");
+                advanceToNextTask(true);
+                break;
+            case CONTINUE:
+            default:
+                if (fromGesture) {
+                    if (runner.targetingEnabled()) {
+                        notifications.publish(preferences,
+                                progressMessage(R.string.phase_waiting_next_content));
+                        scheduleContentAnalysis(CONTENT_ANALYSIS_DELAY_MS);
+                    } else {
+                        notifications.publish(preferences, progressMessage(R.string.phase_running));
+                        scheduleRandomSwipe();
+                    }
+                }
+                break;
+        }
+        return outcome;
+    }
+
+    /** @return true when a chooser icon was actually clicked */
+    private boolean maybeClickCloneChooser() {
+        if (runner == null || targetInForeground || cloneChoiceAppliedForLaunch
+                || !SessionStore.isRunning(preferences)
+                || InteractionSession.isPaused(preferences)
+                || pendingLaunchPackage.isEmpty()
+                || !pendingLaunchPackage.equals(runner.targetPackage())) {
+            return false;
+        }
+        String packageName = runner.targetPackage();
+        String key = CloneChooserMemory.preferenceKey(packageName);
+        CloneChooserPolicy.Side last = CloneChooserMemory.decode(
+                key.isEmpty() || preferences == null ? "" : preferences.getString(key, ""));
+        int screenWidth = getResources().getDisplayMetrics().widthPixels;
+        int screenHeight = getResources().getDisplayMetrics().heightPixels;
+        CloneChooserActions.Target target = CloneChooserActions.find(
+                interactiveWindows(), packageName, getPackageName(), last,
+                clonePreferLeftThisLaunch, screenWidth, screenHeight);
+        try {
+            if (!target.found()) {
+                return false;
+            }
+            if (!EngagementActions.click(target.node)) {
+                Diagnostics.info(this, "系统双开选择框在，但图标点击未被接受，不记录左右。");
+                return false;
+            }
+            cloneChoiceAppliedForLaunch = true;
+            cancelCloneChooserProbes();
+            if (!key.isEmpty() && preferences != null) {
+                preferences.edit().putString(key, CloneChooserMemory.encode(target.side)).apply();
+            }
+            Diagnostics.info(this, "系统双开选择框已点"
+                    + (target.side == CloneChooserPolicy.Side.LEFT ? "左侧" : "右侧")
+                    + "图标，下次启动点另一侧。");
+            scheduleTargetEntryTimeout(packageName);
+            return true;
+        } finally {
+            target.recycle();
+        }
+    }
+
+    private void scheduleCloneChooserProbes() {
+        handler.removeCallbacks(cloneChooserProbe);
+        handler.postDelayed(cloneChooserProbe, 450L);
+        handler.postDelayed(cloneChooserProbe, 1_400L);
+        handler.postDelayed(cloneChooserProbe, 2_600L);
+    }
+
+    private void cancelCloneChooserProbes() {
+        handler.removeCallbacks(cloneChooserProbe);
+    }
+
+    /**
+     * Stuck inside the target app. Vision runs once, after structural recovery, and only when a
+     * model is configured. Anything else keeps the existing defer-and-revisit path.
+     */
+    private void onPlatformStuck(String reason) {
+        if (runner == null || !SessionStore.isRunning(preferences)) {
+            return;
+        }
+        if (VisionClickPolicy.keepWaitingForUser(targetInForeground,
+                InteractionSession.isPaused(preferences))) {
+            return;
+        }
+        ModelGatewayConfig.Config config = ModelGatewayConfig.savedConfig(preferences);
+        boolean tokenReady = ModelGatewaySession.token().length() >= 16;
+        if (!VisionClickPolicy.shouldAttempt(config.enabled, tokenReady, visionAttemptedThisVisit,
+                visionInFlight, targetInForeground, InteractionSession.isPaused(preferences))) {
+            handlePlatformException(reason);
+            return;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            handlePlatformException(reason + "；系统版本不支持卡住截图");
+            return;
+        }
+        Rect bounds = swipeBounds();
+        if (bounds == null) {
+            onTargetLeft();
+            return;
+        }
+        visionAttemptedThisVisit = true;
+        startVisionCapture(reason, new Rect(bounds));
+    }
+
+    @SuppressLint("NewApi")
+    @TargetApi(Build.VERSION_CODES.R)
+    private void startVisionCapture(String reason, Rect allowed) {
+        visionInFlight = true;
+        final long epoch = actionEpoch;
+        visionEpoch = epoch;
+        handler.postDelayed(() -> {
+            if (epoch == visionEpoch && visionInFlight) {
+                finishVisionFailure(epoch, reason, "看图超时未返回");
+            }
+        }, 40_000L);
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, command -> handler.post(command),
+                    new TakeScreenshotCallback() {
+                        @Override
+                        public void onSuccess(ScreenshotResult result) {
+                            HardwareBuffer buffer = result == null ? null : result.getHardwareBuffer();
+                            if (buffer == null) {
+                                finishVisionFailure(epoch, reason, "系统没有返回截图");
+                                return;
+                            }
+                            try {
+                                visionWorker.execute(() -> encodeAndLocate(
+                                        epoch, reason, allowed, result, buffer));
+                            } catch (RuntimeException unavailable) {
+                                buffer.close();
+                                finishVisionFailure(epoch, reason, "截图处理不可用");
+                            }
+                        }
+
+                        @Override
+                        public void onFailure(int errorCode) {
+                            finishVisionFailure(epoch, reason, "系统拒绝截图");
+                        }
+                    });
+        } catch (RuntimeException unavailable) {
+            visionInFlight = false;
+            visionEpoch = -1L;
+            handlePlatformException(reason + "；截图不可用");
+        }
+    }
+
+    @SuppressLint("NewApi")
+    @TargetApi(Build.VERSION_CODES.R)
+    private void encodeAndLocate(long epoch, String reason, Rect allowed, ScreenshotResult result,
+                                 HardwareBuffer buffer) {
+        byte[] jpeg = null;
+        int imageWidth = 0;
+        int imageHeight = 0;
+        try {
+            Bitmap hardware = Bitmap.wrapHardwareBuffer(buffer, result.getColorSpace());
+            if (hardware == null) {
+                throw new IllegalStateException("empty screenshot");
+            }
+            Bitmap bitmap = hardware.copy(Bitmap.Config.ARGB_8888, false);
+            hardware.recycle();
+            if (bitmap == null) {
+                throw new IllegalStateException("screenshot copy failed");
+            }
+            int maxWidth = 720;
+            if (bitmap.getWidth() > maxWidth) {
+                int height = Math.max(1, Math.round(bitmap.getHeight()
+                        * (maxWidth / (float) bitmap.getWidth())));
+                Bitmap scaled = Bitmap.createScaledBitmap(bitmap, maxWidth, height, true);
+                bitmap.recycle();
+                bitmap = scaled;
+            }
+            imageWidth = bitmap.getWidth();
+            imageHeight = bitmap.getHeight();
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            try {
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 60, output)) {
+                    throw new IllegalStateException("screenshot compress failed");
+                }
+                jpeg = output.toByteArray();
+            } finally {
+                bitmap.recycle();
+            }
+            if (jpeg.length == 0 || jpeg.length > 350_000) {
+                jpeg = null;
+            }
+        } catch (RuntimeException failure) {
+            jpeg = null;
+        } finally {
+            buffer.close();
+        }
+        if (jpeg == null || epoch != actionEpoch) {
+            if (epoch == actionEpoch) {
+                finishVisionFailure(epoch, reason, "截图无法编码");
+            } else {
+                handler.post(() -> {
+                    if (epoch == visionEpoch) {
+                        visionInFlight = false;
+                        visionEpoch = -1L;
+                    }
+                });
+            }
+            return;
+        }
+        int screenWidth = getResources().getDisplayMetrics().widthPixels;
+        int screenHeight = getResources().getDisplayMetrics().heightPixels;
+        String body = VisionClickProtocol.buildRequest(InteractionSession.newRequestId(),
+                screenWidth, screenHeight, imageWidth, imageHeight,
+                Base64.encodeToString(jpeg, Base64.NO_WRAP), reason);
+        if (body.isEmpty()) {
+            finishVisionFailure(epoch, reason, "截图请求无效");
+            return;
+        }
+        ModelGatewayConfig.Config config = ModelGatewayConfig.savedConfig(preferences);
+        ModelGatewayClient.Call call = new ModelGatewayClient.Call();
+        ModelGatewayClient.VisionCallResult outcome = call.locate(config, ModelGatewaySession.token(),
+                body, screenWidth, screenHeight, allowed.left, allowed.top, allowed.right,
+                allowed.bottom);
+        handler.post(() -> applyVisionOutcome(epoch, reason, outcome));
+    }
+
+    private void finishVisionFailure(long epoch, String reason, String detail) {
+        handler.post(() -> {
+            if (epoch != visionEpoch) {
+                return;
+            }
+            visionInFlight = false;
+            visionEpoch = -1L;
+            if (epoch != actionEpoch || runner == null || !SessionStore.isRunning(preferences)) {
+                return;
+            }
+            if (VisionClickPolicy.keepWaitingForUser(targetInForeground,
+                    InteractionSession.isPaused(preferences))) {
+                return;
+            }
+            handlePlatformException(reason + "；" + detail);
+        });
+    }
+
+    private void applyVisionOutcome(long epoch, String reason,
+                                    ModelGatewayClient.VisionCallResult outcome) {
+        if (epoch != visionEpoch) {
+            return;
+        }
+        visionInFlight = false;
+        visionEpoch = -1L;
+        if (epoch != actionEpoch || runner == null || !SessionStore.isRunning(preferences)) {
+            return;
+        }
+        if (VisionClickPolicy.keepWaitingForUser(targetInForeground,
+                InteractionSession.isPaused(preferences))) {
+            return;
+        }
+        if (outcome == null || !outcome.hasPoint()) {
+            if (outcome != null && outcome.authorizationFailure) {
+                ModelGatewaySession.clear();
+            }
+            handlePlatformException(reason + "；看图未给出可点击位置");
+            return;
+        }
+        dispatchVisionTap(outcome.parsed.point.x, outcome.parsed.point.y, epoch, reason);
+    }
+
+    private void dispatchVisionTap(float x, float y, long epoch, String reason) {
+        if (!canAct() || epoch != actionEpoch) {
+            handlePlatformException(reason + "；看图坐标返回时已不能点击");
+            return;
+        }
+        Path path = new Path();
+        path.moveTo(x, y);
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0L, 60L))
+                .build();
+        boolean dispatched = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription gestureDescription) {
+                if (epoch != actionEpoch) {
+                    return;
+                }
+                gestureInFlight = false;
+                consecutiveGestureFailures = 0;
+                markProgressAndArmWatchdog();
+                Diagnostics.info(AutoSwipeAccessibilityService.this,
+                        "卡住后已按看图坐标点了一次，等待现有上滑流程恢复。");
+                scheduleRandomSwipe();
+            }
+
+            @Override
+            public void onCancelled(GestureDescription gestureDescription) {
+                if (epoch != actionEpoch) {
+                    return;
+                }
+                gestureInFlight = false;
+                handlePlatformException(reason + "；看图点击被系统取消");
+            }
+        }, handler);
+        if (!dispatched) {
+            handlePlatformException(reason + "；无法发送看图点击");
+            return;
+        }
+        gestureInFlight = true;
+    }
+
     private boolean launchTargetPackage(String packageName) {
+        return launchTargetPackage(packageName, true);
+    }
+
+    /**
+     * @param allowClear revisit launches may clear the other app's task. Accidental list-back
+     *                   recovery must not: that would drop the page stack and is not a revisit.
+     */
+    private boolean launchTargetPackage(String packageName, boolean allowClear) {
         Intent launch = getPackageManager().getLaunchIntentForPackage(packageName);
         if (launch == null) {
             return false;
@@ -1488,13 +2126,15 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         // Only revisit / DEFERRED_REOPEN_SELF clear the other app's task stack. Fresh opens and
         // advancing to the next new platform keep NEW_TASK alone. activeVideos stay in SessionRunner.
-        boolean clearTask = runner != null && runner.clearTaskOnNextLaunch();
+        boolean clearTask = allowClear && runner != null && runner.clearTaskOnNextLaunch();
         if (clearTask) {
             launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
         }
         try {
+            cloneChoiceAppliedForLaunch = false;
+            clonePreferLeftThisLaunch = swipeRandom.nextBoolean();
             startActivity(launch);
-            if (runner != null) {
+            if (runner != null && allowClear) {
                 runner.consumeClearTaskOnNextLaunch();
             }
             if (clearTask && runner != null) {
@@ -1504,6 +2144,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                         + "。系统选择框不在对方栈内，清栈不一定能关掉它。");
             }
             scheduleTargetEntryTimeout(packageName);
+            scheduleCloneChooserProbes();
             return true;
         } catch (ActivityNotFoundException | SecurityException exception) {
             Diagnostics.error(this, "系统拒绝打开 " + Platform.labelFor(packageName) + "："
@@ -1557,6 +2198,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         commentFillAttempts = 0;
         commentDismissAttempts = 0;
         platformPopupDismissAttempts = 0;
+        resetSurfaceAssist();
         applyEventTypes(false);
         releaseScreenWakeLock();
     }

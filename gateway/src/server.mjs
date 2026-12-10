@@ -48,12 +48,12 @@ function sendResult(response, result, extraHeaders = {}) {
   sendJson(response, result.status, result.body, { ...(result.headers || {}), ...extraHeaders });
 }
 
-async function readJson(request) {
+async function readJson(request, maxBytes = MAX_BODY_BYTES) {
   let size = 0;
   const chunks = [];
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > MAX_BODY_BYTES) {
+    if (size > maxBytes) {
       throw new RequestBodyError("请求体超过网关上限。", 413, "PAYLOAD_TOO_LARGE");
     }
     chunks.push(chunk);
@@ -161,6 +161,18 @@ export function createGatewayHandler(service, { adminPagePath, logger = stderrJs
         const body = await readJson(request);
         requestId = headerSafeRequestId(body);
         const result = await service.generate({
+          authorization,
+          profileId: request.headers["x-model-profile"],
+          body,
+          remoteAddress,
+        });
+        sendResult(response, result, echoHeaders());
+        return;
+      }
+      if (request.method === "POST" && url.pathname === "/v1/vision-click") {
+        const body = await readJson(request, 900 * 1024);
+        requestId = headerSafeRequestId(body);
+        const result = await service.locateClick({
           authorization,
           profileId: request.headers["x-model-profile"],
           body,

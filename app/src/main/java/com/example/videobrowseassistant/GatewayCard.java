@@ -187,9 +187,11 @@ final class GatewayCard {
 
     void clearToken() {
         tokenInput.setText("");
+        ModelGatewaySession.clear();
     }
 
     void refresh() {
+        ModelGatewaySession.updateToken(currentToken());
         ModelGatewayConfig.Config config = ModelGatewayConfig.savedConfig(preferences);
         if (gatewaySwitch.isChecked() != config.enabled) {
             setChecked(config.enabled);

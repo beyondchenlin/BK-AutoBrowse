@@ -3,7 +3,7 @@
     <string name="app_name">BK Content Assistant</string>
     <string name="service_label">BK Content Assistant accessibility service</string>
     <string name="service_description">Only after you enable it and start a task, the service switches apps through your queue and swipes up. With content targeting on, it reads the accessible text of the current target video page and decides locally whether to stay or skip. Reading text for comments always needs an explicit request from the notification.</string>
-    <string name="accessibility_service_description">Video Browse Assistant watches window changes and performs swipes. After you start a task, it can auto like, favorite, or send short comments when those switches are on. Content targeting, once you turn it on, reads the accessible text of the current target video page and filters it on this device by your wanted/unwanted topics. It never uploads page content and never reads accounts or messages.</string>
+    <string name="accessibility_service_description">Video Browse Assistant watches window changes and performs swipes. After you start a task, it can auto like, favorite, or send short comments when those switches are on. Content targeting, once you turn it on, reads the accessible text of the current target video page and filters it on this device. It never reads accounts or messages. Only if you enabled the model gateway and the task is stuck inside the target app, it may send one screenshot to that gateway for a single tap point. If the model is off, the shot fails, or the point is invalid, it does not tap.</string>
     <string name="page_home">Overview</string>
     <string name="page_task">Browse task</string>
     <string name="page_interaction">Drafts</string>
@@ -137,9 +137,9 @@
     <string name="gateway_state_no_endpoint">No gateway address yet; only local suggestions are used.</string>
     <string name="gateway_state_need_token">Gateway on: paste a short-lived token issued by your server; it is never stored on this device.</string>
     <string name="model_gateway_saved">Gateway saved (%1$s); local suggestions are still used. You will see what data is sent before it is turned on.</string>
-    <string name="model_gateway_enabled">Gateway on (%1$s / %2$s). Requests happen only when you tap Generate; failures are never retried or posted.</string>
+    <string name="model_gateway_enabled">Gateway on (%1$s / %2$s). Comment text is sent only when you tap Generate. If a task gets stuck, one screenshot may be sent for a tap point. Failures are not retried and nothing is posted for you.</string>
     <string name="gateway_consent_title">Turn on gateway suggestions</string>
-    <string name="gateway_consent_message">Only after you pause on a video page and tap Generate will this app send up to 360 characters of accessible page text, your keywords and tone to the HTTPS gateway you configured. The device token stays in memory for this app session only, and model/API keys can never be entered here. The gateway never posts comments; you always send them yourself.</string>
+    <string name="gateway_consent_message">Only after you pause on a video page and tap Generate will this app send up to 360 characters of accessible page text, your keywords and tone to the HTTPS gateway you configured. If a running task is stuck inside the target app, it may also send one screenshot so the gateway can return a tap point. The device token stays in memory for this app session only, and model/API keys can never be entered here. Invalid results are not tapped. The gateway never posts comments; you always send them yourself.</string>
     <string name="runtime_card_title">Runtime settings</string>
     <string name="runtime_auto_start">Run automatically on next launch</string>
     <string name="runtime_auto_start_held">This switch stays off: opening the app does not start browsing. Release acceptance is still pending. For an internal test, start it yourself on the task page.</string>

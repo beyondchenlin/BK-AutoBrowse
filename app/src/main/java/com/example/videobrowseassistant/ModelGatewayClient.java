@@ -21,6 +21,7 @@ import java.util.Set;
 final class ModelGatewayClient {
     private static final int CONNECT_TIMEOUT_MS = 5_000;
     private static final int READ_TIMEOUT_MS = 15_000;
+    private static final int VISION_READ_TIMEOUT_MS = 25_000;
     private static final int MAX_RESPONSE_CHARS = 16_000;
     private static final Set<Call> ACTIVE_CALLS = Collections.synchronizedSet(new HashSet<>());
 
@@ -92,12 +93,96 @@ final class ModelGatewayClient {
             }
         }
 
+        /**
+         * One stuck-state vision request. Transport and parse failures carry no point, so the
+         * caller must not tap. This does not choose a dual-app side.
+         */
+        VisionCallResult locate(ModelGatewayConfig.Config config, String deviceSessionToken,
+                                String requestBody, int screenWidth, int screenHeight,
+                                int allowedLeft, int allowedTop, int allowedRight,
+                                int allowedBottom) {
+            if (cancelled) {
+                return VisionCallResult.invalid("cancelled", false);
+            }
+            if (config == null || !config.enabled || !config.hasEndpoint()) {
+                return VisionCallResult.invalid("unconfigured", false);
+            }
+            String token = InteractionSession.normalize(deviceSessionToken, 512);
+            if (token.length() < 16 || requestBody == null || requestBody.isEmpty()) {
+                return VisionCallResult.invalid("unconfigured", false);
+            }
+            ACTIVE_CALLS.add(this);
+            try {
+                HttpURLConnection opened = (HttpURLConnection) new URL(config.visionClickUrl())
+                        .openConnection();
+                connection = opened;
+                opened.setRequestMethod("POST");
+                opened.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                opened.setReadTimeout(VISION_READ_TIMEOUT_MS);
+                opened.setDoOutput(true);
+                opened.setUseCaches(false);
+                opened.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                opened.setRequestProperty("Accept", "application/json");
+                opened.setRequestProperty("Authorization", "Bearer " + token);
+                opened.setRequestProperty("X-Model-Profile", config.profile.storedValue);
+                byte[] body = requestBody.getBytes(StandardCharsets.UTF_8);
+                opened.setFixedLengthStreamingMode(body.length);
+                opened.getOutputStream().write(body);
+                if (cancelled || Thread.currentThread().isInterrupted()) {
+                    return VisionCallResult.invalid("cancelled", false);
+                }
+                int statusCode = opened.getResponseCode();
+                String response = readLimited(statusCode >= 200 && statusCode < 300
+                        ? opened.getInputStream() : opened.getErrorStream());
+                if (cancelled || Thread.currentThread().isInterrupted()) {
+                    return VisionCallResult.invalid("cancelled", false);
+                }
+                if (statusCode < 200 || statusCode >= 300) {
+                    return VisionCallResult.invalid("http", statusCode == 401 || statusCode == 403);
+                }
+                return new VisionCallResult(VisionClickProtocol.parse(response, screenWidth,
+                        screenHeight, allowedLeft, allowedTop, allowedRight, allowedBottom), false);
+            } catch (Exception exception) {
+                if (cancelled || Thread.currentThread().isInterrupted()) {
+                    return VisionCallResult.invalid("cancelled", false);
+                }
+                return VisionCallResult.invalid("transport", false);
+            } finally {
+                HttpURLConnection opened = connection;
+                connection = null;
+                if (opened != null) {
+                    opened.disconnect();
+                }
+                ACTIVE_CALLS.remove(this);
+            }
+        }
+
         void cancel() {
             cancelled = true;
             HttpURLConnection opened = connection;
             if (opened != null) {
                 opened.disconnect();
             }
+        }
+    }
+
+    static final class VisionCallResult {
+        final VisionClickProtocol.ParseResult parsed;
+        final boolean authorizationFailure;
+
+        VisionCallResult(VisionClickProtocol.ParseResult parsed, boolean authorizationFailure) {
+            this.parsed = parsed == null
+                    ? VisionClickProtocol.ParseResult.invalid("empty") : parsed;
+            this.authorizationFailure = authorizationFailure;
+        }
+
+        static VisionCallResult invalid(String error, boolean authorizationFailure) {
+            return new VisionCallResult(VisionClickProtocol.ParseResult.invalid(error),
+                    authorizationFailure);
+        }
+
+        boolean hasPoint() {
+            return parsed.accepted();
         }
     }
 

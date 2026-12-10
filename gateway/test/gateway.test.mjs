@@ -7,7 +7,9 @@ import test from "node:test";
 
 import {
   buildProviderRequest,
+  buildVisionProviderRequest,
   normalizeGenerationRequest,
+  normalizeVisionPoint,
   parseProviderResponse,
   sanitizeCandidatePayload,
 } from "../src/protocol.mjs";
@@ -192,4 +194,30 @@ test("admin page receives a per-response CSP nonce and does not expose credentia
   assert.ok(match);
   assert.ok(response.payload.includes(`nonce="${match[1]}"`));
   assert.doesNotMatch(response.payload, /provider-secret/);
+});
+
+test("vision click parses normalized or image pixels and fails closed when ambiguous", () => {
+  assert.deepEqual(normalizeVisionPoint({
+    click: { space: "normalized", x: 0.25, y: 0.5 },
+  }, 720, 1600), { space: "normalized", x: 0.25, y: 0.5 });
+  assert.deepEqual(normalizeVisionPoint({
+    click: { space: "px", x: 360, y: 800 },
+  }, 720, 1600), { space: "normalized", x: 0.5, y: 0.5 });
+  assert.equal(normalizeVisionPoint({ click: null }, 720, 1600), null);
+  assert.throws(() => normalizeVisionPoint({
+    points: [
+      { space: "normalized", x: 0.2, y: 0.2 },
+      { space: "normalized", x: 0.8, y: 0.8 },
+    ],
+  }, 720, 1600));
+  const prompt = JSON.stringify(buildVisionProviderRequest({
+    base64: "aaaa",
+  }, { model: "vision-test", max_output_tokens: 200 }));
+  assert.match(prompt, /不要在两个应用图标/);
+  assert.doesNotMatch(prompt, /选择左边|选择右边/);
+  assert.throws(() => normalizeGenerationRequest({
+    protocol_version: "vision-click.v1",
+    request_id: "request-123",
+    client_mode: "stuck_click_assist",
+  }));
 });

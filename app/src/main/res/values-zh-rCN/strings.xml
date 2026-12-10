@@ -3,7 +3,7 @@
     <string name="app_name">BK 智能浏览助手</string>
     <string name="service_label">BK 智能浏览助手无障碍服务</string>
     <string name="service_description">仅在用户主动开启并启动任务时，按多平台队列切换应用并执行上滑手势。用户开启内容定向后，服务只读取当前目标视频页的可访问文字并在本机判定停留或跳过；评论文字读取仍需从通知栏明确请求。</string>
-    <string name="accessibility_service_description">视频浏览助手会监听窗口变化并执行上滑。你主动启动任务后，可按开关自动点赞、收藏或发送短评论。内容定向仅在你开启后读取当前目标视频页的可访问文字，在本机按想看/不想看方向筛选；不会上传页面内容，也不会读取账号或消息。</string>
+    <string name="accessibility_service_description">视频浏览助手会监听窗口变化并执行上滑。你主动启动任务后，可按开关自动点赞、收藏或发送短评论。内容定向仅在你开启后读取当前目标视频页的可访问文字，在本机筛选。不会读取账号或消息。仅当你开启了模型网关且任务在目标应用里卡住时，才可能把一张当前屏幕截图发给该网关换一个点击位置；未配置、截图失败或坐标无效时不会乱点。</string>
     <string name="page_home">任务概览</string>
     <string name="page_task">浏览任务</string>
     <string name="page_interaction">草稿</string>
@@ -137,9 +137,9 @@
     <string name="gateway_state_no_endpoint">尚未配置网关地址；将继续仅使用本地候选。</string>
     <string name="gateway_state_need_token">网关已开启：请粘贴后台设备注册签发的短期令牌；令牌不会保存到本机。</string>
     <string name="model_gateway_saved">网关地址已保存（%1$s），当前仍使用本地候选。开启前会再次说明数据范围。</string>
-    <string name="model_gateway_enabled">网关已开启（%1$s / %2$s）。仅在你点击生成时请求，失败不会自动重试或发布。</string>
+    <string name="model_gateway_enabled">网关已开启（%1$s / %2$s）。评论文字仅在你点击生成时发送。任务卡住时可能再发送一张截图以获取一个点击位置。失败不会自动重试，也不会替你发布。</string>
     <string name="gateway_consent_title">开启模型网关候选</string>
-    <string name="gateway_consent_message">仅当你已在视频页暂停并点击“生成候选”时，本应用才会把最多 360 个字符的当前页面可访问文字、关键词和内容方向发送到你配置的 HTTPS 网关。设备令牌仅保留在本次应用内存中；模型/API 密钥不能填写到这里。网关不会自动发布评论，最终发送仍须由你亲自完成。</string>
+    <string name="gateway_consent_message">仅当你已在视频页暂停并点击“生成候选”时，本应用才会把最多 360 个字符的当前页面可访问文字、关键词和内容方向发送到你配置的 HTTPS 网关。任务在目标应用里卡住时，还可能发送一张截图，让网关返回一个点击位置。设备令牌仅保留在本次应用内存中；模型/API 密钥不能填写到这里。坐标无效时不会乱点。网关不会自动发布评论，最终发送仍须由你亲自完成。</string>
     <string name="runtime_card_title">运行设置</string>
     <string name="runtime_auto_start">下次启动自动执行</string>
     <string name="runtime_auto_start_held">此开关保持关闭：打开应用不会自动开始浏览。发行验收尚未通过，内部测试请在任务页由你主动启动。</string>
