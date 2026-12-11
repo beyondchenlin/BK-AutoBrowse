@@ -73,6 +73,13 @@ final class RuntimePage {
         });
         card.addView(keepScreenSwitch, ui.matchWrap(12));
 
+        Switch limitSessionSwitch = ui.toggle(R.string.runtime_session_limit,
+                preferences.getBoolean(SessionKeys.LIMIT_SESSION_TIME, false));
+        limitSessionSwitch.setOnCheckedChangeListener((button, isChecked) ->
+                preferences.edit().putBoolean(SessionKeys.LIMIT_SESSION_TIME, isChecked).apply());
+        card.addView(limitSessionSwitch, ui.matchWrap(12));
+        card.addView(ui.hint(R.string.runtime_session_limit_hint), ui.matchWrap(0));
+
         LinearLayout languageRow = ui.row();
         languageRow.addView(ui.text(R.string.settings_language, 15, R.color.text_primary), ui.weighted(8));
         int currentLanguage = AppLanguage.ENGLISH.equals(AppLanguage.current(activity))

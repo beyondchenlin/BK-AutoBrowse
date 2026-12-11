@@ -198,6 +198,9 @@
     <string name="summary_all_done">全部 %1$d 个平台任务已完成</string>
     <string name="summary_finished_with_skips">任务结束：完成 %1$d 个，跳过 %2$d 个</string>
     <string name="summary_expired">已达到 30 分钟上限</string>
+    <string name="summary_invalid_session_time">会话启动时间无效</string>
+    <string name="runtime_session_limit">每批任务最多运行 30 分钟</string>
+    <string name="runtime_session_limit_hint">默认关闭，任务可不限时运行至配额完成。更改从下一批任务生效。</string>
     <string name="summary_interrupted">服务被系统中断，已停止任务</string>
     <string name="summary_service_disconnected">无障碍服务已断开</string>
     <string name="summary_service_off">无障碍服务已关闭</string>

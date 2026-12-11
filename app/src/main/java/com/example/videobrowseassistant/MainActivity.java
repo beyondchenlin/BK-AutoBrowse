@@ -802,6 +802,7 @@ public class MainActivity extends Activity implements PageHost {
         String first = queue.get(0);
         Diagnostics.info(this, "多平台会话已创建：" + queue.size() + " 个平台，计划共 "
                 + plan.total() + " 条，独立配额已冻结。"
+                + (SessionStore.hasTimeLimit(preferences) ? "整批限时 30 分钟。" : "整批不限时。")
                 + (targeting.isReady() ? "内容定向已冻结。" : "普通浏览模式。")
                 + EngagementPlan.describe(EngagementPlan.loadOrCreate(preferences))
                 + "正在打开 " + Platform.labelFor(first) + "。");
@@ -869,11 +870,14 @@ public class MainActivity extends Activity implements PageHost {
                 && PreviewPlatformPolicy.isInternalTestTaskExecutable(restored.queue())) {
             return;
         }
-        Diagnostics.error(this, expired
-                ? "会话已停止：会话时间无效或已达到 30 分钟上限。"
-                : "会话已停止：无障碍服务未开启或已被系统关闭。");
-        SessionStore.stop(preferences, getString(expired ? R.string.summary_expired
-                : R.string.summary_service_off), false, System.currentTimeMillis());
+        int summaryId = R.string.summary_service_off;
+        if (expired) {
+            summaryId = SessionStore.hasTimeLimit(preferences)
+                    ? R.string.summary_expired : R.string.summary_invalid_session_time;
+        }
+        String summary = getString(summaryId);
+        Diagnostics.error(this, "会话已停止：" + summary + "。");
+        SessionStore.stop(preferences, summary, false, System.currentTimeMillis());
         SessionCommands.dispatch(SessionCommands.Command.SESSION_STOPPED);
         interactionPage.clearTransientUi();
     }

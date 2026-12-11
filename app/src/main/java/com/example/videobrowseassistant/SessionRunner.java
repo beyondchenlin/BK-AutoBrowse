@@ -62,6 +62,7 @@ final class SessionRunner {
 
     private final List<String> queue;
     private final long startedAt;
+    private boolean timeLimited = true;
     private int quota;
     private ResearchPlan frozenPlan;
     private final boolean targetingEnabled;
@@ -142,6 +143,7 @@ final class SessionRunner {
                 preferences.getInt(SessionKeys.SKIPPED_TASK_COUNT, 0),
                 config, maxScans);
         runner.frozenPlan = frozen;
+        runner.timeLimited = SessionStore.hasTimeLimit(preferences);
         if (runner.targetingEnabled) {
             runner.scans = Math.max(0, preferences.getInt(ContentTargeting.KEY_ACTIVE_SCANS, 0));
             runner.noMatches = Math.max(0,
@@ -632,7 +634,11 @@ final class SessionRunner {
     }
 
     long remainingMs(long now) {
-        return SessionStore.remainingMs(startedAt, now);
+        return SessionStore.remainingMs(startedAt, now, timeLimited);
+    }
+
+    boolean hasTimeLimit() {
+        return timeLimited;
     }
 
     List<String> queue() {

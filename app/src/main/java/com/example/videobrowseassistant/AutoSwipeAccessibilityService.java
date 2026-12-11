@@ -193,8 +193,12 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         onPlatformStuck(reason);
     };
 
-    /** Deterministic 30-minute limit, independent of whether accessibility events keep arriving. */
-    private final Runnable expiryRunnable = this::checkExpiry;
+    /** Enforces the optional batch timer even if no accessibility events arrive. */
+    private final Runnable expiryRunnable = () -> {
+        if (runner != null && runner.hasTimeLimit() && SessionStore.isRunning(preferences)) {
+            stopSession(getString(R.string.summary_expired), false, true);
+        }
+    };
 
     // ---- Lifecycle ---------------------------------------------------------------------------
 
@@ -371,9 +375,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return false;
         }
         long remaining = restored.remainingMs(System.currentTimeMillis());
-        if (remaining <= 0L) {
+        if (remaining == 0L) {
             runner = restored;
-            stopSession(getString(R.string.summary_expired), false, true);
+            stopSession(getString(restored.hasTimeLimit()
+                    ? R.string.summary_expired : R.string.summary_invalid_session_time), false, true);
             return false;
         }
         cancelAllTimers();
@@ -406,7 +411,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         cancelNoProgressWatchdog();
         applyEventTypes(true);
         updateScreenWakeLock();
-        handler.postDelayed(expiryRunnable, remaining);
+        if (remaining > 0L) {
+            handler.postDelayed(expiryRunnable, remaining);
+        }
         if (!InteractionSession.isPaused(preferences)) {
             cloneChoiceAppliedForLaunch = false;
             clonePreferLeftThisLaunch = swipeRandom.nextBoolean();
@@ -903,8 +910,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (runner == null || !SessionStore.isRunning(preferences)) {
             return false;
         }
-        if (runner.remainingMs(System.currentTimeMillis()) <= 0L) {
-            stopSession(getString(R.string.summary_expired), false, true);
+        if (runner.remainingMs(System.currentTimeMillis()) == 0L) {
+            stopSession(getString(runner.hasTimeLimit()
+                    ? R.string.summary_expired : R.string.summary_invalid_session_time), false, true);
             return false;
         }
         if (!screenReady()) {
@@ -912,12 +920,6 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return false;
         }
         return true;
-    }
-
-    private void checkExpiry() {
-        if (canContinueSession()) {
-            handler.postDelayed(expiryRunnable, Math.max(1L, runner.remainingMs(System.currentTimeMillis())));
-        }
     }
 
     private boolean canAct() {
@@ -928,7 +930,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 && pendingTargetDeparture.isEmpty()
                 && !gestureInFlight
                 && SessionStore.isRunning(preferences)
-                && runner.remainingMs(System.currentTimeMillis()) > 0L
+                && runner.remainingMs(System.currentTimeMillis()) != 0L
                 && !InteractionSession.isPaused(preferences);
     }
 
@@ -1013,7 +1015,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 && packageName.equals(pendingLaunchPackage) && packageName.equals(runner.targetPackage())
                 && !targetInForeground && SessionStore.isRunning(preferences)
                 && !InteractionSession.isPaused(preferences) && screenReady()
-                && runner.remainingMs(System.currentTimeMillis()) > 0L;
+                && runner.remainingMs(System.currentTimeMillis()) != 0L;
     }
 
     private boolean checkPendingTargetEntry() {
@@ -2653,8 +2655,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     @SuppressWarnings("deprecation")
+    @SuppressLint("WakelockTimeout")
     private void acquireScreenWakeLock(long timeoutMs) {
-        if (timeoutMs <= 0L) {
+        if (timeoutMs == 0L) {
             return;
         }
         if (screenWakeLock == null) {
@@ -2671,7 +2674,12 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             screenWakeLock.setReferenceCounted(false);
         }
         if (!screenWakeLock.isHeld()) {
-            screenWakeLock.acquire(timeoutMs);
+            if (timeoutMs == SessionStore.UNLIMITED_TIME) {
+                // The user enabled keep-screen-on for this batch. Every stop path releases it.
+                screenWakeLock.acquire();
+            } else {
+                screenWakeLock.acquire(timeoutMs);
+            }
         }
     }
 

@@ -135,6 +135,49 @@ public class PlatformEntryTest {
         }
     }
 
+    @Test
+    public void unlimitedBatchStillRunsAfterThirtyMinutesAndManualStopReleasesWakeLock() {
+        assertBatchTimeLimit(false);
+    }
+
+    @Test
+    public void optionalTimerStillEndsTheBatchAndReleasesWakeLock() {
+        assertBatchTimeLimit(true);
+    }
+
+    private void assertBatchTimeLimit(boolean limited) {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        try {
+            SharedPreferences preferences = service.getSharedPreferences(SessionKeys.PREFS, Context.MODE_PRIVATE);
+            preferences.edit().putBoolean(SessionKeys.LIMIT_SESSION_TIME, limited)
+                    .putBoolean(SessionKeys.KEEP_SCREEN_ON, true).apply();
+            String target = Platform.DOUYIN.packageName;
+            startSession(service, target);
+            service.foreground = target;
+            notifyWindowChange(service, target);
+            preferences.edit().putBoolean(InteractionSession.KEY_COMMENT_PAUSED, true).apply();
+            service.onSessionCommand(SessionCommands.Command.PAUSE_BROWSING);
+
+            PowerManager.WakeLock wakeLock = ReflectionHelpers.getField(service, "screenWakeLock");
+            assertTrue(wakeLock.isHeld());
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(31));
+
+            assertEquals(!limited, SessionStore.isRunning(preferences));
+            if (!limited) {
+                assertTrue(wakeLock.isHeld());
+                SessionStore.stop(preferences, "手动停止", false, System.currentTimeMillis());
+                service.onSessionCommand(SessionCommands.Command.SESSION_STOPPED);
+            } else {
+                assertEquals(service.getString(R.string.summary_expired),
+                        preferences.getString(SessionKeys.SESSION_SUMMARY, ""));
+            }
+            assertFalse(wakeLock.isHeld());
+        } finally {
+            controller.destroy();
+        }
+    }
+
     @SuppressWarnings("deprecation")
     private void notifyWindowChange(WindowService service, String packageName) {
         AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);

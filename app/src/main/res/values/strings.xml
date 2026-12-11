@@ -198,6 +198,9 @@
     <string name="summary_all_done">All platform tasks completed: %1$d</string>
     <string name="summary_finished_with_skips">Finished: completed %1$d, skipped %2$d</string>
     <string name="summary_expired">Reached the 30-minute limit</string>
+    <string name="summary_invalid_session_time">Invalid session start time</string>
+    <string name="runtime_session_limit">Limit each batch to 30 minutes</string>
+    <string name="runtime_session_limit_hint">Off by default. With no time limit, tasks can run until their quotas are met. Changes apply to the next batch.</string>
     <string name="summary_interrupted">The system interrupted the service; task stopped</string>
     <string name="summary_service_disconnected">Accessibility service disconnected</string>
     <string name="summary_service_off">Accessibility service is off</string>
