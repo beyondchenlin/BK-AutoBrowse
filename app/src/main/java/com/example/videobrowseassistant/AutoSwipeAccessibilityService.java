@@ -74,6 +74,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private boolean gestureInFlight;
     private long actionEpoch;
     private boolean firstGestureRecorded;
+    private boolean firstGestureCompletionRecorded;
     private boolean gestureCancellationRecorded;
     private boolean gestureDispatchFailureRecorded;
     private int swipeCount;
@@ -139,12 +140,16 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
     private final Runnable swipeRunnable = () -> {
         swipeScheduled = false;
-        beginEngagementOrSwipe();
+        if (canContinueSession()) {
+            beginEngagementOrSwipe();
+        }
     };
 
     private final Runnable engagementRunnable = () -> {
         engagementScheduled = false;
-        runEngagementStep();
+        if (canContinueSession()) {
+            runEngagementStep();
+        }
     };
 
     private final Runnable contentAnalysisRunnable = () -> {
@@ -159,8 +164,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
     private final Runnable noProgressWatchdogRunnable = () -> {
         noProgressWatchdogScheduled = false;
-        if (runner == null
-                || !SessionStore.isRunning(preferences)
+        if (!canContinueSession()
                 || InteractionSession.isPaused(preferences)
                 || !targetInForeground) {
             return;
@@ -170,16 +174,17 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             scheduleNoProgressWatchdog(NO_PROGRESS_TIMEOUT_MS - idleMs);
             return;
         }
-        onPlatformStuck("目标平台在前台超过 "
-                + (NO_PROGRESS_TIMEOUT_MS / 1000L) + " 秒仍未完成一次上滑");
+        if (!isTargetApplicationWindowPresent()) {
+            onTargetLeft();
+            return;
+        }
+        onPlatformStuck("目标平台已 " + (idleMs / 1000L) + " 秒未完成上滑（已刷 "
+                + runner.activeVideos() + "/" + runner.quota()
+                + (gestureInFlight ? "，仍在等待手势结果）" : "）"));
     };
 
     /** Deterministic 30-minute limit, independent of whether accessibility events keep arriving. */
-    private final Runnable expiryRunnable = () -> {
-        if (runner != null && SessionStore.isRunning(preferences)) {
-            stopSession(getString(R.string.summary_expired), false, true);
-        }
-    };
+    private final Runnable expiryRunnable = this::checkExpiry;
 
     // ---- Lifecycle ---------------------------------------------------------------------------
 
@@ -424,15 +429,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             stopSession(getString(R.string.summary_service_disconnected), false, true);
             return;
         }
-        if (!screenReady()) {
-            stopSession(getString(R.string.summary_screen_locked), false, true);
-            return;
-        }
-        if (event == null) {
-            return;
-        }
-        if (runner.remainingMs(System.currentTimeMillis()) <= 0L) {
-            stopSession(getString(R.string.summary_expired), false, true);
+        if (!canContinueSession() || event == null) {
             return;
         }
 
@@ -445,6 +442,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return;
         }
         if (targetPackage.equals(currentPackage)) {
+            if (!targetInForeground && !isTargetApplicationWindowPresent()) {
+                return;
+            }
             if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                     || event.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
                 lastPageInspection = null;
@@ -496,6 +496,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return;
         }
         if (enteredTarget) {
+            firstGestureRecorded = false;
+            firstGestureCompletionRecorded = false;
             listExitRecoveryLaunched = false;
             engagementPhase = EngagementPlanner.Phase.LIKE;
             engagementInFlight = false;
@@ -849,6 +851,27 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
     // ---- Scheduling --------------------------------------------------------------------------
 
+    private boolean canContinueSession() {
+        if (runner == null || !SessionStore.isRunning(preferences)) {
+            return false;
+        }
+        if (runner.remainingMs(System.currentTimeMillis()) <= 0L) {
+            stopSession(getString(R.string.summary_expired), false, true);
+            return false;
+        }
+        if (!screenReady()) {
+            stopSession(getString(R.string.summary_screen_locked), false, true);
+            return false;
+        }
+        return true;
+    }
+
+    private void checkExpiry() {
+        if (canContinueSession()) {
+            handler.postDelayed(expiryRunnable, Math.max(1L, runner.remainingMs(System.currentTimeMillis())));
+        }
+    }
+
     private boolean canAct() {
         return runner != null
                 && PreviewPlatformPolicy.isInternalTestExecutable(runner.targetPackage())
@@ -856,6 +879,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 && targetInForeground
                 && !gestureInFlight
                 && SessionStore.isRunning(preferences)
+                && runner.remainingMs(System.currentTimeMillis()) > 0L
                 && !InteractionSession.isPaused(preferences);
     }
 
@@ -967,7 +991,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
     private void onAppSwitchTimeout() {
         String packageName = pendingLaunchPackage;
-        if (!isWaitingForTarget(packageName) || checkPendingTargetEntry()) {
+        if (!canContinueSession() || !isWaitingForTarget(packageName) || checkPendingTargetEntry()) {
             return;
         }
         AccessibilityNodeInfo root = getRootInActiveWindow();
@@ -1062,7 +1086,11 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (PlatformPopupPolicy.allowsDismissAttempt(platformPopupDismissAttempts)
                 && tryDismissPlatformPopup()) {
             platformPopupDismissAttempts++;
+            long popupEpoch = actionEpoch;
             handler.postDelayed(() -> {
+                if (popupEpoch != actionEpoch || !canContinueSession()) {
+                    return;
+                }
                 if (!canAct()) {
                     rearmSwipeIfTargetStillVisible();
                     return;
@@ -1456,14 +1484,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     // ---- Gestures ----------------------------------------------------------------------------
 
     private void dispatchSwipeIfAllowed() {
-        if (runner == null || !SessionStore.isRunning(preferences)) {
-            return;
-        }
-        if (runner.remainingMs(System.currentTimeMillis()) <= 0L) {
-            stopSession(getString(R.string.summary_expired), false, true);
-            return;
-        }
-        if (!canAct() || engagementScheduled) {
+        if (!canContinueSession() || !canAct() || engagementScheduled) {
             return;
         }
         if (watchingListDetail) {
@@ -1546,7 +1567,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         gestureInFlight = true;
         if (!firstGestureRecorded) {
             firstGestureRecorded = true;
-            Diagnostics.info(this, "已向系统提交第一条上滑手势。");
+            Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
+                    + " 本次进入前台后已提交首个上滑手势（已刷 "
+                    + runner.activeVideos() + "/" + runner.quota() + "）。");
         }
         notifications.publish(preferences, progressMessage(R.string.phase_switching_video));
     }
@@ -1573,8 +1596,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     private void onSwipeCompleted(boolean countsAsMatch, boolean scanLimitAfterSwipe) {
-        if (runner == null
-                || !SessionStore.isRunning(preferences)
+        if (!canContinueSession()
                 || !targetInForeground
                 || InteractionSession.isPaused(preferences)) {
             return;
@@ -1878,7 +1900,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     private void verifyListReturn() {
-        if (runner == null || !SessionStore.isRunning(preferences)) {
+        if (!canContinueSession()) {
             return;
         }
         if (InteractionSession.isPaused(preferences)) {
@@ -2036,8 +2058,11 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         persistRunner();
         if (fromGesture) {
             swipeCount++;
-            if (swipeCount == 1) {
-                Diagnostics.info(this, "第一条上滑手势已被系统完成。");
+            if (!firstGestureCompletionRecorded) {
+                firstGestureCompletionRecorded = true;
+                Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
+                        + " 本次进入前台后的首个上滑手势已完成（已刷 "
+                        + runner.activeVideos() + "/" + runner.quota() + "）。");
             }
         } else if (videoCounted) {
             Diagnostics.info(this, "已从列表详情返回，本条计入已刷 "
@@ -2182,7 +2207,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
      * model is configured. Anything else keeps the existing defer-and-revisit path.
      */
     private void onPlatformStuck(String reason) {
-        if (runner == null || !SessionStore.isRunning(preferences)) {
+        if (!canContinueSession()) {
             return;
         }
         if (VisionClickPolicy.keepWaitingForUser(targetInForeground,
@@ -2372,6 +2397,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     private void dispatchVisionTap(float x, float y, long epoch, String reason) {
+        if (!canContinueSession()) {
+            return;
+        }
         if (!canAct() || epoch != actionEpoch) {
             handlePlatformException(reason + "；看图坐标返回时已不能点击");
             return;
@@ -2409,6 +2437,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return;
         }
         gestureInFlight = true;
+        scheduleNoProgressWatchdog(NO_PROGRESS_TIMEOUT_MS);
+        Diagnostics.info(this, "看图点击已提交，正在等待系统返回结果。");
     }
 
     private boolean retryPlatformFromForeground(String packageName, boolean allowClear) {

@@ -6,6 +6,7 @@ import static org.junit.Assert.assertTrue;
 import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -18,7 +19,10 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 
@@ -31,14 +35,8 @@ public class PlatformEntryTest {
         ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
         WindowService service = controller.get();
         try {
-            Shadows.shadowOf(service.getSystemService(PowerManager.class)).setIsInteractive(true);
-            Shadows.shadowOf(service.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
-            service.onServiceConnected();
-            SharedPreferences preferences = service.getSharedPreferences(SessionKeys.PREFS, Context.MODE_PRIVATE);
             String target = Platform.REDNOTE.packageName;
-            SessionStore.start(preferences, List.of(target), 2, System.currentTimeMillis(),
-                    ContentTargeting.Config.disabled(), "");
-            service.onSessionCommand(SessionCommands.Command.SESSION_STARTED);
+            startSession(service, target);
             service.foreground = Platform.DOUYIN.packageName;
             AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);
             try {
@@ -55,6 +53,48 @@ public class PlatformEntryTest {
         } finally {
             controller.destroy();
         }
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void missingRecoveryTapCallbackStillTriggersNoProgressHandling() {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        try {
+            String target = Platform.DOUYIN.packageName;
+            startSession(service, target);
+            service.foreground = target;
+            AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);
+            try {
+                event.setPackageName(target);
+                service.onAccessibilityEvent(event);
+            } finally {
+                event.recycle();
+            }
+
+            Shadows.shadowOf(service).setCanDispatchGestures(true);
+            ReflectionHelpers.callInstanceMethod(service, "cancelNoProgressWatchdog");
+            long epoch = ReflectionHelpers.getField(service, "actionEpoch");
+            ReflectionHelpers.callInstanceMethod(service, "dispatchVisionTap",
+                    ClassParameter.from(float.class, 200f), ClassParameter.from(float.class, 300f),
+                    ClassParameter.from(long.class, epoch), ClassParameter.from(String.class, "上滑卡住"));
+            assertTrue(Diagnostics.all(service).contains("看图点击已提交"));
+
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(SessionKeys.NO_PROGRESS_TIMEOUT_MS));
+            assertTrue(Diagnostics.all(service).contains("仍在等待手势结果"));
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    private void startSession(WindowService service, String target) {
+        Shadows.shadowOf(service.getSystemService(PowerManager.class)).setIsInteractive(true);
+        Shadows.shadowOf(service.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
+        service.onServiceConnected();
+        SharedPreferences preferences = service.getSharedPreferences(SessionKeys.PREFS, Context.MODE_PRIVATE);
+        SessionStore.start(preferences, List.of(target), 2, System.currentTimeMillis(),
+                ContentTargeting.Config.disabled(), "");
+        service.onSessionCommand(SessionCommands.Command.SESSION_STARTED);
     }
 
     public static class WindowService extends AutoSwipeAccessibilityService {
