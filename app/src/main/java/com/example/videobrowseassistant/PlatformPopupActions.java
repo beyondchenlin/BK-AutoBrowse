@@ -80,7 +80,7 @@ final class PlatformPopupActions {
                 }
             }
             int children = Math.min(node.getChildCount(), PageStructure.MAX_CHILDREN);
-            for (int index = 0; index < children; index++) {
+            for (int index = 0; index < children && visited + pending.size() < PageStructure.MAX_NODES; index++) {
                 AccessibilityNodeInfo child = node.getChild(index);
                 if (child != null) {
                     pending.addLast(child);
@@ -112,7 +112,7 @@ final class PlatformPopupActions {
                         && !expectedPackage.equals(node.getPackageName().toString());
                 if (foreignPackage || !node.isVisibleToUser()) {
                     int nested = Math.min(node.getChildCount(), PageStructure.MAX_CHILDREN);
-                    for (int index = 0; index < nested; index++) {
+                    for (int index = 0; index < nested && visited + pending.size() < PageStructure.MAX_NODES; index++) {
                         AccessibilityNodeInfo child = node.getChild(index);
                         if (child != null) {
                             pending.addLast(child);
@@ -135,7 +135,7 @@ final class PlatformPopupActions {
                     return true;
                 }
                 int children = Math.min(node.getChildCount(), PageStructure.MAX_CHILDREN);
-                for (int index = 0; index < children; index++) {
+                for (int index = 0; index < children && visited + pending.size() < PageStructure.MAX_NODES; index++) {
                     AccessibilityNodeInfo child = node.getChild(index);
                     if (child != null) {
                         pending.addLast(child);

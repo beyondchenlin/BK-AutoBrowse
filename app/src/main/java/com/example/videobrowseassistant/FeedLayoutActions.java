@@ -109,7 +109,7 @@ final class FeedLayoutActions {
                     continue;
                 }
                 int children = Math.min(node.getChildCount(), PageStructure.MAX_CHILDREN);
-                for (int index = 0; index < children; index++) {
+                for (int index = 0; index < children && visited + pending.size() < MAX_NODES; index++) {
                     AccessibilityNodeInfo child = node.getChild(index);
                     if (child != null) {
                         pending.addLast(child);

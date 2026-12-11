@@ -73,6 +73,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private boolean contentAnalysisScheduled;
     private boolean gestureInFlight;
     private long actionEpoch;
+    private boolean firstSwipeDelayElapsed;
     private boolean firstGestureRecorded;
     private boolean firstGestureCompletionRecorded;
     private boolean gestureCancellationRecorded;
@@ -103,6 +104,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private final LinkedHashSet<String> openedListCardKeys = new LinkedHashSet<>();
     private boolean watchingListDetail;
     private boolean listEntryInFlight;
+    private boolean skipListProbeForCurrentVideo;
     private boolean foregroundLaunchTried;
     /** One Xiaohongshu home-scheme try after the launcher-style retry still did not arrive. */
     private boolean xhsSchemeLaunchTried;
@@ -114,7 +116,6 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private boolean listBackMayExit;
     /** True after that return left the app and a relaunch was already requested. */
     private boolean listExitRecoveryLaunched;
-    private long lastListProbeAt;
     private boolean cloneChoiceAppliedForLaunch;
     private boolean clonePreferLeftThisLaunch;
     private boolean visionAttemptedThisVisit;
@@ -141,6 +142,11 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private final Runnable swipeRunnable = () -> {
         swipeScheduled = false;
         if (canContinueSession()) {
+            if (!firstSwipeDelayElapsed) {
+                firstSwipeDelayElapsed = true;
+                Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
+                        + " 首次上滑等待已到，开始检查窗口和页面。");
+            }
             beginEngagementOrSwipe();
         }
     };
@@ -174,13 +180,15 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             scheduleNoProgressWatchdog(NO_PROGRESS_TIMEOUT_MS - idleMs);
             return;
         }
+        String reason = "目标平台已 " + (idleMs / 1000L) + " 秒未完成上滑（已刷 "
+                + runner.activeVideos() + "/" + runner.quota()
+                + (gestureInFlight ? "，仍在等待手势结果）" : "）");
+        Diagnostics.info(this, Platform.labelFor(runner.targetPackage()) + "：" + reason + "，开始检查前台。");
         if (!isTargetApplicationWindowPresent()) {
             onTargetLeft();
             return;
         }
-        onPlatformStuck("目标平台已 " + (idleMs / 1000L) + " 秒未完成上滑（已刷 "
-                + runner.activeVideos() + "/" + runner.quota()
-                + (gestureInFlight ? "，仍在等待手势结果）" : "）"));
+        onPlatformStuck(reason);
     };
 
     /** Deterministic 30-minute limit, independent of whether accessibility events keep arriving. */
@@ -496,6 +504,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return;
         }
         if (enteredTarget) {
+            firstSwipeDelayElapsed = false;
             firstGestureRecorded = false;
             firstGestureCompletionRecorded = false;
             listExitRecoveryLaunched = false;
@@ -509,16 +518,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                         + "命中后仍会随机等待 10–30 秒再上滑；上滑前可自动点赞、收藏或发评论。");
             }
         }
-        // A list-card click still in flight must not skip scheduling the feed swipe.
-        // Successful card opens used to cancel that timer, so the watched count never
-        // reached the quota and the platform was later treated as stuck and skipped.
-        if (!watchingListDetail && !gestureInFlight && !engagementBusy && !listEntryInFlight) {
-            long probedAt = android.os.SystemClock.uptimeMillis();
-            if (enteredTarget || probedAt - lastListProbeAt > 900L) {
-                lastListProbeAt = probedAt;
-                tryEnterListCard();
-            }
-        }
+        // List inspection happens on the swipe timer. Content events only keep work scheduled.
         if (runner.targetingEnabled()) {
             scheduleContentAnalysis(CONTENT_ANALYSIS_DELAY_MS);
         } else {
@@ -1140,10 +1140,12 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         // timer has already fired: do not drop the counted feed swipe just because a
         // card click or list scroll started. A list scroll uses the gesture channel,
         // so if it is in flight, re-arm the feed swipe instead of dispatching now.
-        if (!watchingListDetail && !listEntryInFlight) {
+        if (listEntryInFlight) {
+            return;
+        }
+        if (!watchingListDetail && !skipListProbeForCurrentVideo) {
             tryEnterListCard();
-            if (gestureInFlight) {
-                scheduleNext();
+            if (listEntryInFlight || gestureInFlight) {
                 return;
             }
         }
@@ -1218,6 +1220,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         int screenHeight = metrics.heightPixels;
         List<AccessibilityWindowInfo> windows = interactiveWindows();
         Rect windowBounds = new Rect();
+        LinkedHashSet<Integer> scannedTargetWindows = new LinkedHashSet<>();
         for (AccessibilityWindowInfo window : windows) {
             if (window == null) {
                 continue;
@@ -1237,6 +1240,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                     continue;
                 }
                 String expected = windowPackage.isEmpty() ? targetPackage : windowPackage;
+                if (targetPackage.equals(windowPackage)) {
+                    scannedTargetWindows.add(root.getWindowId());
+                }
                 PlatformPopupActions.Result result =
                         PlatformPopupActions.dismissIfPresent(root, expected);
                 if (result.clicked) {
@@ -1252,6 +1258,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return false;
         }
         try {
+            if (scannedTargetWindows.contains(root.getWindowId())) {
+                return false;
+            }
             PlatformPopupActions.Result result =
                     PlatformPopupActions.dismissIfPresent(root, targetPackage);
             if (result.clicked) {
@@ -1746,11 +1755,11 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private void resetSurfaceAssist() {
         watchingListDetail = false;
         listEntryInFlight = false;
+        skipListProbeForCurrentVideo = false;
         listScrollsWithoutCard = 0;
         listReturnAttempts = 0;
         listBackMayExit = false;
         listExitRecoveryLaunched = false;
-        lastListProbeAt = 0L;
         openedListCardKeys.clear();
         visionAttemptedThisVisit = false;
         visionInFlight = false;
@@ -1828,10 +1837,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             FeedLayoutPolicy.Decision decision = FeedLayoutPolicy.classify(
                     snapshot.screenWidth, snapshot.screenHeight, snapshot.cards, openedListCardKeys);
             if (decision.kind == FeedLayoutPolicy.Kind.CARD_GRID) {
-                Diagnostics.info(this, "点进卡片后仍是列表，不按返回键，避免退出应用。");
-                tryEnterListCard();
-                // Even if another card click started, keep the feed-swipe timer so the
-                // quota can be reached and the next platform can be opened.
+                skipListProbeForCurrentVideo = true;
+                Diagnostics.info(this, "点进卡片后仍是列表，下一次按普通上滑处理。");
                 if (!swipeScheduled) {
                     scheduleNext();
                 }
@@ -2039,6 +2046,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private SessionRunner.SwipeOutcome recordWatchCompleted(boolean countsAsMatch,
                                                            boolean scanLimitAfterSwipe,
                                                            boolean fromGesture) {
+        skipListProbeForCurrentVideo = false;
         engagementPhase = EngagementPlanner.Phase.LIKE;
         engagementInFlight = false;
         cancelPendingEngagement();

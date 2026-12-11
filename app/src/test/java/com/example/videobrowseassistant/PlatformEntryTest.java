@@ -1,11 +1,13 @@
 package com.example.videobrowseassistant;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Rect;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.view.accessibility.AccessibilityEvent;
@@ -47,6 +49,36 @@ public class PlatformEntryTest {
                 service.foreground = target;
                 service.onAccessibilityEvent(event);
                 assertTrue(Diagnostics.all(service).contains("已确认 小红书 的窗口"));
+            } finally {
+                event.recycle();
+            }
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void contentUpdatesDoNotRescanFeedWhileFirstSwipeIsWaiting() {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        try {
+            String target = Platform.DOUYIN.packageName;
+            startSession(service, target);
+            service.foreground = target;
+            Shadows.shadowOf(service).setCanDispatchGestures(true);
+            AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+            try {
+                event.setPackageName(target);
+                service.onAccessibilityEvent(event);
+                int readsAfterEntry = service.rootReads;
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+                service.onAccessibilityEvent(event);
+                assertEquals(readsAfterEntry, service.rootReads);
+
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(35));
+                assertTrue(Diagnostics.all(service).contains("首次上滑等待已到"));
+                assertEquals(1, Shadows.shadowOf(service).getGesturesDispatched().size());
             } finally {
                 event.recycle();
             }
@@ -99,12 +131,15 @@ public class PlatformEntryTest {
 
     public static class WindowService extends AutoSwipeAccessibilityService {
         private String foreground;
+        private int rootReads;
 
         @Override
         @SuppressWarnings("deprecation")
         public AccessibilityNodeInfo getRootInActiveWindow() {
+            rootReads++;
             AccessibilityNodeInfo root = AccessibilityNodeInfo.obtain();
             root.setPackageName(foreground);
+            root.setBoundsInScreen(new Rect(0, 0, 1080, 1920));
             return root;
         }
 
