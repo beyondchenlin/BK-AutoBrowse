@@ -1,0 +1,253 @@
+package com.example.videobrowseassistant;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import android.app.KeyguardManager;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Rect;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
+import org.robolectric.android.controller.ServiceController;
+import org.robolectric.annotation.Config;
+import org.robolectric.util.ReflectionHelpers;
+import org.robolectric.util.ReflectionHelpers.ClassParameter;
+
+import java.time.Duration;
+import java.util.Collections;
+import java.util.List;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34)
+public class PlatformEntryTest {
+    @Test
+    @SuppressWarnings("deprecation")
+    public void targetEventDoesNotConfirmEntryUntilTargetWindowIsPresent() {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        try {
+            String target = Platform.REDNOTE.packageName;
+            startSession(service, target);
+            service.foreground = Platform.DOUYIN.packageName;
+            AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);
+            try {
+                event.setPackageName(target);
+                service.onAccessibilityEvent(event);
+                assertFalse(Diagnostics.all(service).contains("已确认 小红书 的窗口"));
+
+                service.foreground = target;
+                service.onAccessibilityEvent(event);
+                assertTrue(Diagnostics.all(service).contains("已确认 小红书 的窗口"));
+            } finally {
+                event.recycle();
+            }
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void contentUpdatesDoNotRescanFeedWhileFirstSwipeIsWaiting() {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        try {
+            String target = Platform.DOUYIN.packageName;
+            startSession(service, target);
+            service.foreground = target;
+            Shadows.shadowOf(service).setCanDispatchGestures(true);
+            AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+            try {
+                event.setPackageName(target);
+                service.onAccessibilityEvent(event);
+                int readsAfterEntry = service.rootReads;
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+                service.onAccessibilityEvent(event);
+                assertEquals(readsAfterEntry, service.rootReads);
+
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(35));
+                assertTrue(Diagnostics.all(service).contains("首次上滑等待已到"));
+                assertEquals(1, Shadows.shadowOf(service).getGesturesDispatched().size());
+            } finally {
+                event.recycle();
+            }
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void transientMissingWindowKeepsTheExistingSwipeWait() {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        try {
+            String target = Platform.DOUYIN.packageName;
+            startSession(service, target);
+            service.foreground = target;
+            notifyWindowChange(service, target);
+            Shadows.shadowOf(service).setCanDispatchGestures(true);
+
+            service.foreground = "com.android.systemui";
+            notifyWindowChange(service, service.foreground);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200L));
+            service.foreground = target;
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(35));
+
+            assertFalse(Diagnostics.all(service).contains("确认离开前台"));
+            assertTrue(Diagnostics.all(service).contains("窗口短暂不可见，已重新确认"));
+            assertEquals(1, Shadows.shadowOf(service).getGesturesDispatched().size());
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void persistentForegroundChangePausesWithoutDispatchingASwipe() {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        try {
+            String target = Platform.DOUYIN.packageName;
+            startSession(service, target);
+            service.foreground = target;
+            notifyWindowChange(service, target);
+            Shadows.shadowOf(service).setCanDispatchGestures(true);
+
+            service.foreground = "com.bbk.launcher2";
+            notifyWindowChange(service, service.foreground);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(35));
+
+            assertTrue(Diagnostics.all(service).contains("确认离开前台，已刷 0/2"));
+            assertTrue(Diagnostics.all(service).contains("窗口切换事件来自 com.bbk.launcher2"));
+            assertEquals(0, Shadows.shadowOf(service).getGesturesDispatched().size());
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void unlimitedBatchStillRunsAfterThirtyMinutesAndManualStopReleasesWakeLock() {
+        assertBatchTimeLimit(false);
+    }
+
+    @Test
+    public void optionalTimerStillEndsTheBatchAndReleasesWakeLock() {
+        assertBatchTimeLimit(true);
+    }
+
+    private void assertBatchTimeLimit(boolean limited) {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        try {
+            SharedPreferences preferences = service.getSharedPreferences(SessionKeys.PREFS, Context.MODE_PRIVATE);
+            preferences.edit().putBoolean(SessionKeys.LIMIT_SESSION_TIME, limited)
+                    .putBoolean(SessionKeys.KEEP_SCREEN_ON, true).apply();
+            String target = Platform.DOUYIN.packageName;
+            startSession(service, target);
+            service.foreground = target;
+            notifyWindowChange(service, target);
+            preferences.edit().putBoolean(InteractionSession.KEY_COMMENT_PAUSED, true).apply();
+            service.onSessionCommand(SessionCommands.Command.PAUSE_BROWSING);
+
+            PowerManager.WakeLock wakeLock = ReflectionHelpers.getField(service, "screenWakeLock");
+            assertTrue(wakeLock.isHeld());
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(31));
+
+            assertEquals(!limited, SessionStore.isRunning(preferences));
+            if (!limited) {
+                assertTrue(wakeLock.isHeld());
+                SessionStore.stop(preferences, "手动停止", false, System.currentTimeMillis());
+                service.onSessionCommand(SessionCommands.Command.SESSION_STOPPED);
+            } else {
+                assertEquals(service.getString(R.string.summary_expired),
+                        preferences.getString(SessionKeys.SESSION_SUMMARY, ""));
+            }
+            assertFalse(wakeLock.isHeld());
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void notifyWindowChange(WindowService service, String packageName) {
+        AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);
+        try {
+            event.setPackageName(packageName);
+            service.onAccessibilityEvent(event);
+        } finally {
+            event.recycle();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void missingRecoveryTapCallbackStillTriggersNoProgressHandling() {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        try {
+            String target = Platform.DOUYIN.packageName;
+            startSession(service, target);
+            service.foreground = target;
+            AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);
+            try {
+                event.setPackageName(target);
+                service.onAccessibilityEvent(event);
+            } finally {
+                event.recycle();
+            }
+
+            Shadows.shadowOf(service).setCanDispatchGestures(true);
+            ReflectionHelpers.callInstanceMethod(service, "cancelNoProgressWatchdog");
+            long epoch = ReflectionHelpers.getField(service, "actionEpoch");
+            ReflectionHelpers.callInstanceMethod(service, "dispatchVisionTap",
+                    ClassParameter.from(float.class, 200f), ClassParameter.from(float.class, 300f),
+                    ClassParameter.from(long.class, epoch), ClassParameter.from(String.class, "上滑卡住"));
+            assertTrue(Diagnostics.all(service).contains("看图点击已提交"));
+
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(SessionKeys.NO_PROGRESS_TIMEOUT_MS));
+            assertTrue(Diagnostics.all(service).contains("仍在等待手势结果"));
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    private void startSession(WindowService service, String target) {
+        Shadows.shadowOf(service.getSystemService(PowerManager.class)).setIsInteractive(true);
+        Shadows.shadowOf(service.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
+        service.onServiceConnected();
+        SharedPreferences preferences = service.getSharedPreferences(SessionKeys.PREFS, Context.MODE_PRIVATE);
+        SessionStore.start(preferences, List.of(target), 2, System.currentTimeMillis(),
+                ContentTargeting.Config.disabled(), "");
+        service.onSessionCommand(SessionCommands.Command.SESSION_STARTED);
+    }
+
+    public static class WindowService extends AutoSwipeAccessibilityService {
+        private String foreground;
+        private int rootReads;
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public AccessibilityNodeInfo getRootInActiveWindow() {
+            rootReads++;
+            AccessibilityNodeInfo root = AccessibilityNodeInfo.obtain();
+            root.setPackageName(foreground);
+            root.setBoundsInScreen(new Rect(0, 0, 1080, 1920));
+            return root;
+        }
+
+        @Override
+        public List<AccessibilityWindowInfo> getWindows() {
+            return Collections.emptyList();
+        }
+    }
+}

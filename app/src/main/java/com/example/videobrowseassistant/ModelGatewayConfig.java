@@ -108,6 +108,11 @@ final class ModelGatewayConfig {
             return hasEndpoint() ? endpoint + "/v1/comment-candidates" : "";
         }
 
+        /** Stuck-state vision click. Comment generation stays on {@link #generationUrl()}. */
+        String visionClickUrl() {
+            return VisionClickProtocol.visionUrl(endpoint);
+        }
+
         String displayHost() {
             try {
                 URI uri = new URI(endpoint);

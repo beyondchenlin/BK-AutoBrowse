@@ -29,6 +29,7 @@
     <item name="home_permission" type="id" />
     <item name="home_configure" type="id" />
     <item name="home_entry" type="id" />
+    <item name="settings_usage" type="id" />
     <item name="plan_manual_open" type="id" />
     <item name="guided_review_card" type="id" />
     <item name="guided_status" type="id" />

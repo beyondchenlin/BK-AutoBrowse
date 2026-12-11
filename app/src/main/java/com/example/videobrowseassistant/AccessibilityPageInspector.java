@@ -197,6 +197,7 @@ final class AccessibilityPageInspector {
                 case "全部评论":
                 case "comments":
                 case "view comments":
+                case "comment":
                     comment = true;
                     break;
                 case "播放视频":
@@ -205,12 +206,15 @@ final class AccessibilityPageInspector {
                 case "暂停":
                 case "play video":
                 case "pause video":
+                case "play":
+                case "pause":
                     playback = true;
                     break;
                 case "点赞":
                 case "喜欢":
                 case "已点赞":
                 case "未点赞":
+                case "赞":
                 case "分享":
                 case "收藏":
                 case "已收藏":
@@ -223,12 +227,25 @@ final class AccessibilityPageInspector {
                     social = true;
                     break;
                 default:
+                    // Real feeds often append counts ("点赞 1.2万", "评论 328").
+                    if (startsWithKeyword(value, "评论", "查看评论", "打开评论", "全部评论",
+                            "comments", "view comments", "comment")) {
+                        comment = true;
+                    } else if (startsWithKeyword(value, "点赞", "喜欢", "已点赞", "未点赞", "赞",
+                            "分享", "收藏", "已收藏", "未收藏", "like", "liked", "share",
+                            "favorite", "saved")) {
+                        social = true;
+                    } else if (startsWithKeyword(value, "播放视频", "暂停视频", "播放", "暂停",
+                            "play video", "pause video", "play", "pause")) {
+                        playback = true;
+                    }
                     break;
             }
         }
 
         String identity() {
-            if (identityTexts.isEmpty() || partial || !packageMatches) {
+            // Truncated trees are common on real feeds; keep texts when present.
+            if (identityTexts.isEmpty() || !packageMatches) {
                 return "";
             }
             StringBuilder value = new StringBuilder(shape);
@@ -297,6 +314,19 @@ final class AccessibilityPageInspector {
             default:
                 return false;
         }
+    }
+
+    private static boolean startsWithKeyword(String value, String... keywords) {
+        for (String keyword : keywords) {
+            if (value.equals(keyword)
+                    || value.startsWith(keyword + " ")
+                    || value.startsWith(keyword + "·")
+                    || value.startsWith(keyword + "：")
+                    || value.startsWith(keyword + ":")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String normalize(CharSequence raw) {

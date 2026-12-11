@@ -79,10 +79,12 @@ public class SessionStoreTest {
 
         assertFalse(SessionStore.isRunning(preferences));
         for (String key : new String[]{SessionKeys.SESSION_STARTED_AT, SessionKeys.SESSION_QUEUE,
+                SessionKeys.SESSION_TIME_LIMITED,
                 SessionKeys.SESSION_TASK_QUOTA, SessionKeys.ACTIVE_TASK_INDEX,
                 SessionKeys.ACTIVE_TASK_VIDEO_COUNT, SessionKeys.COMPLETED_TASK_COUNT,
-                SessionKeys.SKIPPED_TASK_COUNT, InteractionSession.KEY_COMMENT_DRAFT,
-                ContentTargeting.KEY_SESSION_ENABLED}) {
+                SessionKeys.SKIPPED_TASK_COUNT, SessionKeys.SESSION_PENDING_REVISITS,
+                SessionKeys.SESSION_REVISIT_USED, SessionKeys.SESSION_SETTLED_INDICES,
+                InteractionSession.KEY_COMMENT_DRAFT, ContentTargeting.KEY_SESSION_ENABLED}) {
             assertFalse(key + " should be cleared", preferences.contains(key));
         }
         assertEquals("已由用户停止", preferences.getString(SessionKeys.SESSION_SUMMARY, ""));
@@ -93,13 +95,37 @@ public class SessionStoreTest {
     }
 
     @Test
-    public void expiryUsesTheThirtyMinuteLimitAndTreatsMissingStartAsExpired() {
-        assertEquals(SessionKeys.MAX_SESSION_MS, SessionStore.remainingMs(1_000L, 1_000L));
-        assertEquals(0L, SessionStore.remainingMs(1_000L, 1_000L + SessionKeys.MAX_SESSION_MS));
-        assertEquals(0L, SessionStore.remainingMs(0L, 5_000L));
-        assertEquals(0L, SessionStore.remainingMs(5_000L, 1_000L));
+    public void absenceOfAValidStartStillExpiresAndLegacyBatchesRemainTimed() {
         InMemoryPreferences preferences = new InMemoryPreferences();
         assertTrue(SessionStore.isExpired(preferences, 10_000L));
+        preferences.edit().putLong(SessionKeys.SESSION_STARTED_AT, 1_000L).apply();
+        assertTrue(SessionStore.hasTimeLimit(preferences));
+        long deadline = 1_000L + SessionKeys.OPTIONAL_SESSION_LIMIT_MS;
+        assertFalse(SessionStore.isExpired(preferences, deadline - 1L));
+        assertTrue(SessionStore.isExpired(preferences, deadline));
+        assertEquals(0L, SessionStore.remainingMs(5_000L, 1_000L, false));
+    }
+
+    @Test
+    public void newBatchesDefaultToUnlimitedAndFreezeTheSettingAtStart() {
+        InMemoryPreferences preferences = new InMemoryPreferences();
+        long start = 1_000L;
+        long deadline = start + SessionKeys.OPTIONAL_SESSION_LIMIT_MS;
+        SessionStore.start(preferences, Arrays.asList(DOUYIN), 2, start,
+                ContentTargeting.Config.disabled(), "");
+        preferences.edit().putBoolean(SessionKeys.LIMIT_SESSION_TIME, true).apply();
+        assertFalse(SessionStore.hasTimeLimit(preferences));
+        assertFalse(SessionStore.isExpired(preferences, deadline + 1L));
+        assertEquals(SessionStore.UNLIMITED_TIME, SessionRunner.restore(preferences).remainingMs(deadline));
+
+        SessionStore.stop(preferences, "结束", false, deadline);
+        SessionStore.start(preferences, Arrays.asList(DOUYIN), 2, deadline,
+                ContentTargeting.Config.disabled(), "");
+        preferences.edit().putBoolean(SessionKeys.LIMIT_SESSION_TIME, false).apply();
+        assertTrue(SessionStore.hasTimeLimit(preferences));
+        assertEquals(SessionKeys.OPTIONAL_SESSION_LIMIT_MS,
+                SessionRunner.restore(preferences).remainingMs(deadline));
+        assertTrue(SessionStore.isExpired(preferences, deadline + SessionKeys.OPTIONAL_SESSION_LIMIT_MS));
     }
 
     @Test

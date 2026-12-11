@@ -22,7 +22,7 @@ android {
         minSdk 26
         targetSdk 36
         // CI passes -PappVersionCode=<run number>; local builds use the checked-in baseline.
-        versionCode((project.findProperty('appVersionCode') ?: '53') as Integer)
+        versionCode((project.findProperty('appVersionCode') ?: '65') as Integer)
         versionName '0.2.23-dev'
     }
 
@@ -74,6 +74,8 @@ android {
     lint {
         abortOnError true
         warningsAsErrors true
+        // Keep upgrades of the pinned build toolchain separate from app lint failures.
+        informational.add('AndroidGradlePluginVersion')
     }
 }
 

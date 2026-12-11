@@ -3,7 +3,7 @@
     <string name="app_name">BK 智能浏览助手</string>
     <string name="service_label">BK 智能浏览助手无障碍服务</string>
     <string name="service_description">仅在用户主动开启并启动任务时，按多平台队列切换应用并执行上滑手势。用户开启内容定向后，服务只读取当前目标视频页的可访问文字并在本机判定停留或跳过；评论文字读取仍需从通知栏明确请求。</string>
-    <string name="accessibility_service_description">视频浏览助手会监听窗口变化和执行上滑。内容定向仅在用户主动开启后读取当前目标视频页的可访问文字，在本机按想看/不想看方向筛选；不会上传页面内容、读取账号或消息，不会自动发送评论。</string>
+    <string name="accessibility_service_description">视频浏览助手会监听窗口变化并执行上滑。你主动启动任务后，可按开关自动点赞、收藏或发送短评论。内容定向仅在你开启后读取当前目标视频页的可访问文字，在本机筛选。不会读取账号或消息。仅当你开启了模型网关且任务在目标应用里卡住时，才可能把一张当前屏幕截图发给该网关换一个点击位置；未配置、截图失败或坐标无效时不会乱点。</string>
     <string name="page_home">任务概览</string>
     <string name="page_task">浏览任务</string>
     <string name="page_interaction">草稿</string>
@@ -100,7 +100,11 @@
     <string name="action_random_candidate">随机选择一条候选</string>
     <string name="action_resume_browsing">恢复浏览并清除短时内容</string>
     <string name="comment_generation_local_only">候选默认在本机生成；开启模型网关后才会联网。</string>
-    <string name="comment_engagement_hint">点赞、收藏自动化仍锁定在自有或已授权测试环境；第三方平台不会由本版本自动执行。</string>
+    <string name="comment_engagement_hint">你主动启动任务后，在抖音、快手、哔哩哔哩、小红书上可自动点赞、收藏并发送短评论。启动时会按整轮计划条数随机生成次数：点赞、收藏各为计划条数的 10%%～20%%（刷 50 条约 5～10 次），评论整轮 1～2 次（最多 3 次），并分散在整轮视频中，不会每条都做。不需要的话在下面关掉对应开关。</string>
+    <string name="auto_like_switch">上滑前自动点赞</string>
+    <string name="auto_favorite_switch">上滑前自动收藏</string>
+    <string name="auto_comment_switch">上滑前自动发评论</string>
+    <string name="auto_engagement_intro">内部测试默认打开这三项。只有你点启动后才会执行，且仅限首期四个应用。</string>
     <string name="comment_candidate_row">%1$d. %2$s</string>
     <string name="comment_candidate_select_description">选择第 %1$d 条候选并准备填入</string>
     <string name="action_select_candidate">选择并准备填入</string>
@@ -133,9 +137,9 @@
     <string name="gateway_state_no_endpoint">尚未配置网关地址；将继续仅使用本地候选。</string>
     <string name="gateway_state_need_token">网关已开启：请粘贴后台设备注册签发的短期令牌；令牌不会保存到本机。</string>
     <string name="model_gateway_saved">网关地址已保存（%1$s），当前仍使用本地候选。开启前会再次说明数据范围。</string>
-    <string name="model_gateway_enabled">网关已开启（%1$s / %2$s）。仅在你点击生成时请求，失败不会自动重试或发布。</string>
+    <string name="model_gateway_enabled">网关已开启（%1$s / %2$s）。评论文字仅在你点击生成时发送。任务卡住时可能再发送一张截图以获取一个点击位置。失败不会自动重试，也不会替你发布。</string>
     <string name="gateway_consent_title">开启模型网关候选</string>
-    <string name="gateway_consent_message">仅当你已在视频页暂停并点击“生成候选”时，本应用才会把最多 360 个字符的当前页面可访问文字、关键词和内容方向发送到你配置的 HTTPS 网关。设备令牌仅保留在本次应用内存中；模型/API 密钥不能填写到这里。网关不会自动发布评论，最终发送仍须由你亲自完成。</string>
+    <string name="gateway_consent_message">仅当你已在视频页暂停并点击“生成候选”时，本应用才会把最多 360 个字符的当前页面可访问文字、关键词和内容方向发送到你配置的 HTTPS 网关。任务在目标应用里卡住时，还可能发送一张截图，让网关返回一个点击位置。设备令牌仅保留在本次应用内存中；模型/API 密钥不能填写到这里。坐标无效时不会乱点。网关不会自动发布评论，最终发送仍须由你亲自完成。</string>
     <string name="runtime_card_title">运行设置</string>
     <string name="runtime_auto_start">下次启动自动执行</string>
     <string name="runtime_auto_start_held">此开关保持关闭：打开应用不会自动开始浏览。发行验收尚未通过，内部测试请在任务页由你主动启动。</string>
@@ -194,6 +198,9 @@
     <string name="summary_all_done">全部 %1$d 个平台任务已完成</string>
     <string name="summary_finished_with_skips">任务结束：完成 %1$d 个，跳过 %2$d 个</string>
     <string name="summary_expired">已达到 30 分钟上限</string>
+    <string name="summary_invalid_session_time">会话启动时间无效</string>
+    <string name="runtime_session_limit">每批任务最多运行 30 分钟</string>
+    <string name="runtime_session_limit_hint">默认关闭，任务可不限时运行至配额完成。更改从下一批任务生效。</string>
     <string name="summary_interrupted">服务被系统中断，已停止任务</string>
     <string name="summary_service_disconnected">无障碍服务已断开</string>
     <string name="summary_service_off">无障碍服务已关闭</string>
@@ -438,7 +445,6 @@
     <string name="summary_page_unknown">无法安全识别当前页面，任务已停止</string>
     <string name="summary_comment_recovery_failed">评论区未能返回视频页面，任务已停止</string>
     <string name="workflow_title">使用步骤</string>
-    <string name="workflow_preview_mode">当前开放手动内容研究和单次只读检查。自动任务未开放，数量和关键词作为研究参考。</string>
     <string name="workflow_verified_mode">先确认授权和计划，再由你主动启动任务。未验收的平台只能手动浏览。</string>
     <string name="workflow_step_permission">1. 开启自动滑动无障碍服务</string>
     <string name="workflow_permission_help">点击按钮进入系统无障碍设置，在已安装的服务中选择“BK 智能浏览助手无障碍服务”并手动开启，然后返回。开启后不会自动开始浏览，需要你在任务页主动点启动。服务只按计划上滑和切换平台，不会自动点赞、收藏或发送评论。</string>
@@ -449,13 +455,12 @@
     <string name="workflow_save_hint">计划有未保存的修改，请先保存。保存不会自动启动。</string>
     <string name="workflow_install_hint">请确认所有计划平台已安装，返回配置即可调整。</string>
     <string name="workflow_manual_hint">已保存计划，可以开始手动研究任务，并逐个平台核对。不会自动翻页、点赞或统计观看量。</string>
-    <string name="workflow_internal_test_mode">抖音、快手、哔哩哔哩、小红书的发行验收尚未通过。内部测试可由你主动启动自动浏览；打开应用不会自动开始。不会自动点赞、收藏或发送评论。</string>
-    <string name="workflow_internal_test_hint">已保存计划。点启动后才会上滑和切换平台，发行验收仍未通过。不会自动点赞、收藏或发送评论。</string>
+    <string name="workflow_internal_test_mode">抖音、快手、哔哩哔哩、小红书的发行验收尚未通过。内部测试可由你主动启动自动浏览；打开应用不会自动开始。启动后的自动点赞/收藏/发评论跟随互动页开关（默认打开）。</string>
+    <string name="workflow_internal_test_hint">已保存计划。点启动后才会上滑和切换平台，发行验收仍未通过。自动点赞/收藏/发评论跟随互动页开关。</string>
     <string name="workflow_verified_hint">已保存计划。自动执行仅限已验收的平台，启动前检查权限与当前设置。</string>
     <string name="home_service_view_settings">查看无障碍设置</string>
     <string name="workflow_running_hint">任务正在运行，可随时停止。</string>
     <string name="workflow_start_saved">启动已保存任务</string>
-    <string name="workflow_auto_unavailable">自动浏览执行暂未开放</string>
     <string name="workflow_save_plan">保存计划</string>
     <string name="guided_title">当前内容研究任务</string>
     <string name="guided_start">开始手动研究任务</string>

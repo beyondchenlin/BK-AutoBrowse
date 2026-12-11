@@ -21,6 +21,8 @@ final class RuntimePage {
     private final SharedPreferences preferences;
 
     final LinearLayout settingsCard;
+    /** Settings option that opens the "使用步骤" page (moved off the home overview). */
+    final LinearLayout usageEntry;
     final LinearLayout diagnosticsCard;
     private Switch autoStartSwitch;
     private Switch keepScreenSwitch;
@@ -33,8 +35,19 @@ final class RuntimePage {
         this.host = host;
         this.ui = host.ui();
         this.preferences = host.preferences();
+        usageEntry = buildUsageEntry();
         settingsCard = buildSettingsCard();
         diagnosticsCard = buildDiagnosticsCard();
+    }
+
+    private LinearLayout buildUsageEntry() {
+        LinearLayout card = ui.card();
+        Button usage = ui.secondaryButton(R.string.workflow_title);
+        usage.setId(R.id.settings_usage);
+        usage.setMinHeight(ui.dp(48));
+        usage.setOnClickListener(v -> host.navigateTo(MainActivity.Page.GUIDE));
+        card.addView(usage, ui.matchWrap(0));
+        return card;
     }
 
     private LinearLayout buildSettingsCard() {
@@ -59,6 +72,13 @@ final class RuntimePage {
             SessionCommands.dispatch(SessionCommands.Command.KEEP_SCREEN_CHANGED);
         });
         card.addView(keepScreenSwitch, ui.matchWrap(12));
+
+        Switch limitSessionSwitch = ui.toggle(R.string.runtime_session_limit,
+                preferences.getBoolean(SessionKeys.LIMIT_SESSION_TIME, false));
+        limitSessionSwitch.setOnCheckedChangeListener((button, isChecked) ->
+                preferences.edit().putBoolean(SessionKeys.LIMIT_SESSION_TIME, isChecked).apply());
+        card.addView(limitSessionSwitch, ui.matchWrap(12));
+        card.addView(ui.hint(R.string.runtime_session_limit_hint), ui.matchWrap(0));
 
         LinearLayout languageRow = ui.row();
         languageRow.addView(ui.text(R.string.settings_language, 15, R.color.text_primary), ui.weighted(8));

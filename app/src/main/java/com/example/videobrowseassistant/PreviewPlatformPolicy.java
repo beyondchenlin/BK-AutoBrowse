@@ -87,7 +87,7 @@ final class PreviewPlatformPolicy {
      */
     static String verifiedContentId(AccessibilityNodeInfo root, String packageName) {
         PageStateClassifier.Result result = AccessibilityPageInspector.inspect(root, packageName);
-        return result.isVideoFeed() ? result.contentId : "";
+        return result.hasStableContentId() ? result.contentId : "";
     }
 
     static boolean isAutomaticTaskApproved(List<String> packages) {

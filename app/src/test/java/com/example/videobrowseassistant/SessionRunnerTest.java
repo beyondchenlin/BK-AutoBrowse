@@ -9,6 +9,7 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 public class SessionRunnerTest {
@@ -237,6 +238,198 @@ public class SessionRunnerTest {
         SessionStore.start(preferences, plan, 5_000L, ContentTargeting.Config.disabled(), "");
         assertFalse(SessionStore.isRunning(preferences));
         assertNull(SessionRunner.restore(preferences));
+    }
+
+
+    @Test
+    public void exceptionOnADefersThenRevisitsAfterBCompletesWithProgressKept() {
+        List<String> queue = Arrays.asList("com.ss.android.ugc.aweme", "tv.danmaku.bili");
+        SessionRunner runner = new SessionRunner(queue, 1_000L, 3, 0, 0, 0, 0,
+                ContentTargeting.Config.disabled(), 0);
+        assertEquals(SessionRunner.SwipeOutcome.CONTINUE, runner.onSwipeCompleted(false, false));
+        assertEquals(1, runner.activeVideos());
+        assertTrue(runner.onException("前台无进展"));
+        assertEquals(SessionRunner.ExceptionDisposition.DEFERRED_SWITCH, runner.lastExceptionDisposition());
+        assertEquals("tv.danmaku.bili", runner.targetPackage());
+        assertEquals(0, runner.activeVideos());
+        assertEquals(Collections.singletonList(0), runner.pendingRevisitIndices());
+        assertEquals(0, runner.skippedPlatforms());
+
+        runner.onSwipeCompleted(false, false);
+        runner.onSwipeCompleted(false, false);
+        assertEquals(SessionRunner.SwipeOutcome.PLATFORM_COMPLETED, runner.onSwipeCompleted(false, false));
+        assertTrue(runner.advance(false));
+        assertEquals("com.ss.android.ugc.aweme", runner.targetPackage());
+        assertEquals(1, runner.activeVideos());
+        assertTrue(runner.hasUsedRevisit(0));
+        assertEquals(0, runner.pendingRevisitCount());
+        assertEquals(SessionRunner.SwipeOutcome.CONTINUE, runner.onSwipeCompleted(false, false));
+        assertEquals(SessionRunner.SwipeOutcome.PLATFORM_COMPLETED, runner.onSwipeCompleted(false, false));
+        assertFalse(runner.advance(false));
+        assertTrue(runner.finishedNormally());
+        assertEquals(2, runner.completedPlatforms());
+        assertEquals(0, runner.skippedPlatforms());
+    }
+
+    @Test
+    public void revisitFailureFinallySkipsAndContinuesToC() {
+        List<String> queue = Arrays.asList(
+                "com.ss.android.ugc.aweme", "tv.danmaku.bili", "com.smile.gifmaker");
+        SessionRunner runner = new SessionRunner(queue, 1_000L, 2, 0, 0, 0, 0,
+                ContentTargeting.Config.disabled(), 0);
+        assertTrue(runner.onException("无法打开"));
+        assertEquals("tv.danmaku.bili", runner.targetPackage());
+        // B completes → revisit A
+        runner.onSwipeCompleted(false, false);
+        assertEquals(SessionRunner.SwipeOutcome.PLATFORM_COMPLETED, runner.onSwipeCompleted(false, false));
+        assertTrue(runner.advance(false));
+        assertEquals("com.ss.android.ugc.aweme", runner.targetPackage());
+        assertTrue(runner.hasUsedRevisit(0));
+        assertTrue(runner.onException("回头后仍无进展"));
+        assertEquals(SessionRunner.ExceptionDisposition.FINAL_SKIP_SWITCH,
+                runner.lastExceptionDisposition());
+        assertEquals("com.smile.gifmaker", runner.targetPackage());
+        assertEquals(1, runner.skippedPlatforms());
+        assertTrue(runner.isSettled(0));
+        runner.onSwipeCompleted(false, false);
+        assertEquals(SessionRunner.SwipeOutcome.PLATFORM_COMPLETED, runner.onSwipeCompleted(false, false));
+        assertFalse(runner.advance(false));
+        assertFalse(runner.finishedNormally());
+        assertEquals(2, runner.completedPlatforms());
+        assertEquals(1, runner.skippedPlatforms());
+    }
+
+    @Test
+    public void revisitLaunchRequestsClearTaskWhileFreshSwitchDoesNot() {
+        List<String> queue = Arrays.asList("com.ss.android.ugc.aweme", "tv.danmaku.bili");
+        SessionRunner runner = new SessionRunner(queue, 1_000L, 3, 0, 0, 0, 0,
+                ContentTargeting.Config.disabled(), 0);
+        assertFalse(runner.clearTaskOnNextLaunch());
+        runner.onSwipeCompleted(false, false);
+        assertTrue(runner.onException("卡住"));
+        // Switched to B freshly — must not clear B's task stack.
+        assertEquals("tv.danmaku.bili", runner.targetPackage());
+        assertFalse(runner.clearTaskOnNextLaunch());
+        assertFalse(runner.consumeClearTaskOnNextLaunch());
+
+        runner.onSwipeCompleted(false, false);
+        runner.onSwipeCompleted(false, false);
+        assertEquals(SessionRunner.SwipeOutcome.PLATFORM_COMPLETED, runner.onSwipeCompleted(false, false));
+        assertTrue(runner.advance(false));
+        // Revisit A — clear task once, keep saved progress.
+        assertEquals("com.ss.android.ugc.aweme", runner.targetPackage());
+        assertEquals(1, runner.activeVideos());
+        assertTrue(runner.clearTaskOnNextLaunch());
+        assertTrue(runner.consumeClearTaskOnNextLaunch());
+        assertFalse(runner.clearTaskOnNextLaunch());
+    }
+
+    @Test
+    public void deferredReopenSelfRequestsClearTaskAndKeepsActiveVideos() {
+        List<String> queue = Collections.singletonList("com.ss.android.ugc.aweme");
+        SessionRunner runner = new SessionRunner(queue, 1_000L, 5, 0, 0, 0, 0,
+                ContentTargeting.Config.disabled(), 0);
+        runner.onSwipeCompleted(false, false);
+        runner.onSwipeCompleted(false, false);
+        assertEquals(2, runner.activeVideos());
+        assertTrue(runner.onException("唯一平台卡死"));
+        assertEquals(SessionRunner.ExceptionDisposition.DEFERRED_REOPEN_SELF,
+                runner.lastExceptionDisposition());
+        assertEquals(2, runner.activeVideos());
+        assertTrue(runner.clearTaskOnNextLaunch());
+        assertTrue(runner.consumeClearTaskOnNextLaunch());
+        assertFalse(runner.clearTaskOnNextLaunch());
+    }
+
+    @Test
+    public void singlePlatformExceptionReopensOnceThenFinishesOnSecondFailure() {
+        List<String> queue = Collections.singletonList("com.ss.android.ugc.aweme");
+        SessionRunner runner = new SessionRunner(queue, 1_000L, 3, 0, 0, 0, 0,
+                ContentTargeting.Config.disabled(), 0);
+        runner.onSwipeCompleted(false, false);
+        assertEquals(1, runner.activeVideos());
+        assertTrue(runner.onException("卡死"));
+        assertEquals(SessionRunner.ExceptionDisposition.DEFERRED_REOPEN_SELF,
+                runner.lastExceptionDisposition());
+        assertEquals("com.ss.android.ugc.aweme", runner.targetPackage());
+        assertEquals(1, runner.activeVideos());
+        assertTrue(runner.hasUsedRevisit(0));
+        assertFalse(runner.onException("再次卡死"));
+        assertEquals(SessionRunner.ExceptionDisposition.FINAL_SKIP_FINISH,
+                runner.lastExceptionDisposition());
+        assertEquals(1, runner.skippedPlatforms());
+        assertEquals(0, runner.completedPlatforms());
+        assertFalse(runner.finishedNormally());
+    }
+
+    @Test
+    public void contentScanLimitSkipDoesNotEnterPendingRevisit() {
+        SessionRunner runner = targeted(2, 1);
+        assertEquals(SessionRunner.ContentOutcome.SWIPE,
+                runner.onContentAnalyzed("今天分享学习计划如何拆成小目标"));
+        assertEquals(SessionRunner.SwipeOutcome.PLATFORM_SCAN_LIMIT,
+                runner.onSwipeCompleted(true, true));
+        assertTrue(runner.advance(true));
+        assertEquals(0, runner.pendingRevisitCount());
+        assertEquals("tv.danmaku.bili", runner.targetPackage());
+        assertEquals(1, runner.skippedPlatforms());
+        assertTrue(runner.isSettled(0));
+        assertFalse(runner.hasUsedRevisit(0));
+    }
+
+    @Test
+    public void pendingRevisitStatePersistsAndRestores() {
+        InMemoryPreferences preferences = new InMemoryPreferences();
+        List<String> queue = Arrays.asList("com.ss.android.ugc.aweme", "tv.danmaku.bili",
+                "com.smile.gifmaker");
+        SessionStore.start(preferences, queue, 4, 5_000L, ContentTargeting.Config.disabled(), "");
+        SessionRunner runner = SessionRunner.restore(preferences);
+        assertNotNull(runner);
+        runner.onSwipeCompleted(false, false);
+        runner.onSwipeCompleted(false, false);
+        assertTrue(runner.onException("超时"));
+        assertEquals("tv.danmaku.bili", runner.targetPackage());
+        SharedPreferencesEditorApplier.persist(runner, preferences);
+
+        SessionRunner restored = SessionRunner.restore(preferences);
+        assertNotNull(restored);
+        assertEquals("tv.danmaku.bili", restored.targetPackage());
+        assertEquals(Collections.singletonList(0), restored.pendingRevisitIndices());
+        assertEquals(0, restored.skippedPlatforms());
+        // Finish B → should revisit A with saved progress 2
+        restored.onSwipeCompleted(false, false);
+        restored.onSwipeCompleted(false, false);
+        restored.onSwipeCompleted(false, false);
+        assertEquals(SessionRunner.SwipeOutcome.PLATFORM_COMPLETED,
+                restored.onSwipeCompleted(false, false));
+        assertTrue(restored.advance(false));
+        assertEquals("com.ss.android.ugc.aweme", restored.targetPackage());
+        assertEquals(2, restored.activeVideos());
+        assertTrue(restored.hasUsedRevisit(0));
+        SharedPreferencesEditorApplier.persist(restored, preferences);
+
+        SessionRunner again = SessionRunner.restore(preferences);
+        assertNotNull(again);
+        assertEquals("com.ss.android.ugc.aweme", again.targetPackage());
+        assertEquals(2, again.activeVideos());
+        assertTrue(again.hasUsedRevisit(0));
+        assertEquals(0, again.pendingRevisitCount());
+    }
+
+    @Test
+    public void queueExhaustedStillRevisitsPendingEvenWithoutNormalCompletionBetween() {
+        List<String> queue = Arrays.asList("com.ss.android.ugc.aweme", "tv.danmaku.bili");
+        SessionRunner runner = new SessionRunner(queue, 1_000L, 2, 0, 0, 0, 0,
+                ContentTargeting.Config.disabled(), 0);
+        assertTrue(runner.onException("A异常"));
+        assertEquals("tv.danmaku.bili", runner.targetPackage());
+        assertTrue(runner.onException("B异常"));
+        // Forward exhausted; earliest pending A is reopened.
+        assertEquals(SessionRunner.ExceptionDisposition.DEFERRED_SWITCH,
+                runner.lastExceptionDisposition());
+        assertEquals("com.ss.android.ugc.aweme", runner.targetPackage());
+        assertTrue(runner.hasUsedRevisit(0));
+        assertEquals(Collections.singletonList(1), runner.pendingRevisitIndices());
     }
 
     /** Keeps the test focused on the runner: persist through one editor, like the service. */

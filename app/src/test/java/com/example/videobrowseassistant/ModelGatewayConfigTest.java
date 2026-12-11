@@ -32,6 +32,8 @@ public class ModelGatewayConfigTest {
         assertFalse(disabled.enabled);
         assertTrue(enabled.enabled);
         assertEquals("https://ai.example.com/v1/comment-candidates", enabled.generationUrl());
+        assertEquals("https://ai.example.com/v1/vision-click", enabled.visionClickUrl());
+        assertEquals("", ModelGatewayConfig.Config.disabled().visionClickUrl());
         assertEquals("ai.example.com", enabled.displayHost());
     }
 }

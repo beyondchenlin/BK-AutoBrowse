@@ -244,3 +244,164 @@ function parseJsonContent(content) {
   }
   throw new Error("provider JSON is invalid");
 }
+
+const VISION_VERSION = "vision-click.v1";
+const MAX_VISION_IMAGE_CHARS = 800_000;
+
+function positiveDimension(value, minimum, maximum) {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed >= minimum && parsed <= maximum ? parsed : 0;
+}
+
+/** Stuck-state screenshot request. Comment generation stays on comment-gateway.v1. */
+export function normalizeVisionClickRequest(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new ProtocolError("请求体必须是 JSON 对象。");
+  }
+  if (input.protocol_version !== VISION_VERSION) {
+    throw new ProtocolError("不支持的协议版本。", 400, "UNSUPPORTED_PROTOCOL");
+  }
+  if (input.client_mode !== "stuck_click_assist") {
+    throw new ProtocolError("只允许卡住时的看图点击。", 400, "UNSUPPORTED_MODE");
+  }
+  const requestId = normalizeRequestId(input.request_id);
+  if (!requestId) {
+    throw new ProtocolError("request_id 无效。", 400, "INVALID_REQUEST_ID");
+  }
+  const image = input.image && typeof input.image === "object" ? input.image : null;
+  const base64 = image && typeof image.base64 === "string" ? image.base64.trim() : "";
+  if (!image || image.mime !== "image/jpeg" || base64.length < 16
+      || base64.length > MAX_VISION_IMAGE_CHARS || !/^[A-Za-z0-9+/=]+$/.test(base64)) {
+    throw new ProtocolError("截图无效。", 400, "INVALID_IMAGE");
+  }
+  const imageWidth = positiveDimension(image.width, 16, 4000);
+  const imageHeight = positiveDimension(image.height, 16, 4000);
+  const screen = input.screen && typeof input.screen === "object" ? input.screen : {};
+  const screenWidth = positiveDimension(screen.width, 100, 8000);
+  const screenHeight = positiveDimension(screen.height, 100, 8000);
+  if (!imageWidth || !imageHeight || !screenWidth || !screenHeight) {
+    throw new ProtocolError("屏幕尺寸无效。", 400, "INVALID_SCREEN");
+  }
+  return {
+    requestId,
+    base64,
+    imageWidth,
+    imageHeight,
+    screenWidth,
+    screenHeight,
+  };
+}
+
+export function buildVisionProviderRequest(request, profile) {
+  return {
+    model: profile.model,
+    temperature: 0,
+    max_tokens: Math.min(300, profile.max_output_tokens || 300),
+    response_format: { type: "json_object" },
+    messages: [
+      {
+        role: "system",
+        content: [
+          "你只返回一个 JSON 对象，指出当前应用画面里一个可以点击的位置。",
+          "坐标必须是相对整张截图的归一化值：{\"click\":{\"space\":\"normalized\",\"x\":0.5,\"y\":0.4}}。",
+          "不确定就返回 {\"click\":null}。不要解释。",
+          "不要在两个应用图标、分身或双开之间做选择。",
+        ].join("\n"),
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: "画面卡住了。只给出一个归一化点击位置，帮助继续浏览当前应用。不要选择分身。",
+          },
+          {
+            type: "image_url",
+            image_url: { url: `data:image/jpeg;base64,${request.base64}` },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * Turns a model payload into one normalized point, or null when the model declined.
+ * Image-pixel coordinates are converted with the screenshot size. Ambiguous payloads throw.
+ */
+export function normalizeVisionPoint(payload, imageWidth, imageHeight) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new ProtocolError("模型点击结果无效。", 502, "INVALID_PROVIDER_RESPONSE");
+  }
+  if (payload.click == null && !payload.points && payload.x == null && payload.y == null) {
+    return null;
+  }
+  let point = payload.click;
+  if (payload.points) {
+    if (payload.click) {
+      throw new ProtocolError("点击位置不唯一。", 502, "INVALID_PROVIDER_RESPONSE");
+    }
+    if (!Array.isArray(payload.points) || payload.points.length !== 1) {
+      throw new ProtocolError("点击位置不唯一。", 502, "INVALID_PROVIDER_RESPONSE");
+    }
+    point = payload.points[0];
+  } else if (point == null) {
+    point = payload;
+  }
+  if (point == null) {
+    return null;
+  }
+  if (typeof point !== "object" || Array.isArray(point)) {
+    throw new ProtocolError("点击位置无效。", 502, "INVALID_PROVIDER_RESPONSE");
+  }
+  const x = Number(point.x);
+  const y = Number(point.y);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    throw new ProtocolError("点击坐标无效。", 502, "INVALID_PROVIDER_RESPONSE");
+  }
+  const space = String(point.space || point.coordinate_space || point.coordinates || "")
+    .trim()
+    .toLowerCase();
+  let normalizedX = x;
+  let normalizedY = y;
+  const normalizedSpace = space === "normalized" || space === "norm" || point.normalized === true;
+  if (!normalizedSpace) {
+    const pixelSpace = space === "screen" || space === "px" || space === "pixel" || space === "pixels";
+    if (!pixelSpace || !(imageWidth > 1) || !(imageHeight > 1)
+        || x <= 0 || y <= 0 || x >= imageWidth || y >= imageHeight) {
+      throw new ProtocolError("点击坐标无效。", 502, "INVALID_PROVIDER_RESPONSE");
+    }
+    normalizedX = x / imageWidth;
+    normalizedY = y / imageHeight;
+  }
+  if (normalizedX <= 0 || normalizedY <= 0 || normalizedX >= 1 || normalizedY >= 1) {
+    throw new ProtocolError("点击坐标超出范围。", 502, "INVALID_PROVIDER_RESPONSE");
+  }
+  return {
+    space: "normalized",
+    x: Math.round(normalizedX * 10000) / 10000,
+    y: Math.round(normalizedY * 10000) / 10000,
+  };
+}
+
+export function parseVisionProviderContent(content, imageWidth, imageHeight) {
+  const text = providerContentToText(content);
+  if (!text) {
+    throw new ProtocolError("模型未返回点击位置。", 502, "INVALID_PROVIDER_RESPONSE");
+  }
+  let payload;
+  try {
+    payload = parseJsonContent(text);
+  } catch {
+    throw new ProtocolError("模型点击结果不是有效 JSON。", 502, "INVALID_PROVIDER_RESPONSE");
+  }
+  return normalizeVisionPoint(payload, imageWidth, imageHeight);
+}
+
+export function visionClickResponse(requestId, point) {
+  return {
+    protocol_version: VISION_VERSION,
+    request_id: requestId,
+    click: point,
+  };
+}

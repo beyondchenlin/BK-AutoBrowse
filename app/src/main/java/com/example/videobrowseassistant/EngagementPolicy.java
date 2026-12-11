@@ -1,8 +1,8 @@
 package com.example.videobrowseassistant;
 
 /**
- * Public social-app automation is intentionally denied. This contract is the only path for
- * future, explicitly authorized self-test adapters to request a like or favorite action.
+ * Gate for automated like / favorite / comment-send during a user-started internal-test session.
+ * COMMENT_ASSIST (fill-only) is never an automated action here.
  */
 final class EngagementPolicy {
     private EngagementPolicy() {
@@ -11,17 +11,28 @@ final class EngagementPolicy {
     enum Action {
         LIKE,
         FAVORITE,
-        COMMENT_ASSIST
+        COMMENT_ASSIST,
+        COMMENT_SEND
     }
 
+    /**
+     * Allows LIKE, FAVORITE or COMMENT_SEND when the user enabled the action, the session budget
+     * remains, and the target is either this app (self-test) or a first-phase internal-test package.
+     */
     static boolean allowsAutomatedAction(String targetPackage, String ownPackage, Action action,
             boolean userEnabled, int actionCount, int maximumCount) {
         if (!userEnabled || action == null || maximumCount <= 0 || actionCount >= maximumCount) {
             return false;
         }
-        if (targetPackage == null || ownPackage == null || !targetPackage.equals(ownPackage)) {
+        if (action != Action.LIKE && action != Action.FAVORITE && action != Action.COMMENT_SEND) {
             return false;
         }
-        return action == Action.LIKE || action == Action.FAVORITE;
+        if (targetPackage == null || targetPackage.isEmpty()) {
+            return false;
+        }
+        if (ownPackage != null && targetPackage.equals(ownPackage)) {
+            return true;
+        }
+        return PreviewPlatformPolicy.isInternalTestExecutable(targetPackage);
     }
 }

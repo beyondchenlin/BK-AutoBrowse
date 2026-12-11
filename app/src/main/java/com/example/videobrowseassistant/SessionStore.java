@@ -3,6 +3,7 @@ package com.example.videobrowseassistant;
 import android.content.SharedPreferences;
 
 import java.util.List;
+import java.util.Random;
 
 /**
  * The only writer for session lifecycle state. Every start and every stop path (activity button,
@@ -11,6 +12,8 @@ import java.util.List;
  * can no longer drift between components.
  */
 final class SessionStore {
+    static final long UNLIMITED_TIME = -1L;
+
     private SessionStore() {
     }
 
@@ -49,8 +52,13 @@ final class SessionStore {
                 .putInt(SessionKeys.ACTIVE_TASK_VIDEO_COUNT, 0)
                 .putInt(SessionKeys.COMPLETED_TASK_COUNT, 0)
                 .putInt(SessionKeys.SKIPPED_TASK_COUNT, 0)
+                .putString(SessionKeys.SESSION_PENDING_REVISITS, "")
+                .putString(SessionKeys.SESSION_REVISIT_USED, "")
+                .putString(SessionKeys.SESSION_SETTLED_INDICES, "")
                 .putString(SessionKeys.SESSION_SUMMARY, summary == null ? "" : summary)
                 .putLong(SessionKeys.SESSION_STARTED_AT, startedAt)
+                .putBoolean(SessionKeys.SESSION_TIME_LIMITED,
+                        preferences.getBoolean(SessionKeys.LIMIT_SESSION_TIME, false))
                 .putBoolean(SessionKeys.SESSION_RUNNING, true);
         if (plan == null) {
             editor.remove(SessionKeys.SESSION_RESEARCH_PLAN);
@@ -58,6 +66,9 @@ final class SessionStore {
             editor.putString(SessionKeys.SESSION_RESEARCH_PLAN, plan.encode());
         }
         InteractionSession.clearEphemeral(editor);
+        EngagementSession.clearSessionCounts(editor);
+        EngagementPlan.startSession(editor, startedAt,
+                EngagementPlan.totalVideos(plan, queue, safeQuota), new Random());
         ContentTargeting.snapshotSession(editor, targeting, safeQuota);
         editor.apply();
         TaskStatsStore.startBatch(preferences, startedAt, queue.size());
@@ -81,6 +92,7 @@ final class SessionStore {
         SharedPreferences.Editor editor = preferences.edit()
                 .putBoolean(SessionKeys.SESSION_RUNNING, false)
                 .remove(SessionKeys.SESSION_STARTED_AT)
+                .remove(SessionKeys.SESSION_TIME_LIMITED)
                 .remove(SessionKeys.SESSION_QUEUE)
                 .remove(SessionKeys.SESSION_TASK_QUOTA)
                 .remove(SessionKeys.SESSION_RESEARCH_PLAN)
@@ -88,8 +100,13 @@ final class SessionStore {
                 .remove(SessionKeys.ACTIVE_TASK_INDEX)
                 .remove(SessionKeys.ACTIVE_TASK_VIDEO_COUNT)
                 .remove(SessionKeys.COMPLETED_TASK_COUNT)
-                .remove(SessionKeys.SKIPPED_TASK_COUNT);
+                .remove(SessionKeys.SKIPPED_TASK_COUNT)
+                .remove(SessionKeys.SESSION_PENDING_REVISITS)
+                .remove(SessionKeys.SESSION_REVISIT_USED)
+                .remove(SessionKeys.SESSION_SETTLED_INDICES);
         InteractionSession.clearEphemeral(editor);
+        EngagementSession.clearSessionCounts(editor);
+        EngagementPlan.clearSession(editor);
         ContentTargeting.clearSession(editor);
         if (!safeSummary.isEmpty()) {
             editor.putString(SessionKeys.SESSION_SUMMARY, safeSummary);
@@ -122,14 +139,21 @@ final class SessionStore {
 
     /** A running session without a valid start time is treated as expired. */
     static boolean isExpired(SharedPreferences preferences, long now) {
-        return remainingMs(startedAt(preferences), now) <= 0L;
+        return remainingMs(startedAt(preferences), now, hasTimeLimit(preferences)) == 0L;
     }
 
-    static long remainingMs(long startedAt, long now) {
+    static boolean hasTimeLimit(SharedPreferences preferences) {
+        // Snapshots saved before the setting existed always had the 30-minute limit.
+        return preferences == null || preferences.getBoolean(SessionKeys.SESSION_TIME_LIMITED, true);
+    }
+
+    /** Returns zero for an expired or invalid session, or UNLIMITED_TIME when no timer applies. */
+    static long remainingMs(long startedAt, long now, boolean timeLimited) {
         if (startedAt <= 0L || now < startedAt) {
             return 0L;
         }
-        return Math.max(0L, SessionKeys.MAX_SESSION_MS - (now - startedAt));
+        return timeLimited ? Math.max(0L, SessionKeys.OPTIONAL_SESSION_LIMIT_MS - (now - startedAt))
+                : UNLIMITED_TIME;
     }
 
     /** Read-only view of the running session for UI summaries. */

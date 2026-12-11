@@ -55,5 +55,12 @@ public class CommentAssistantTest {
         assertFalse(EngagementPolicy.allowsAutomatedAction(
                 "com.example.videobrowseassistant", "com.example.videobrowseassistant",
                 EngagementPolicy.Action.COMMENT_ASSIST, true, 0, 5));
+        // First-phase internal-test packages may like / favorite / comment-send when enabled.
+        assertTrue(EngagementPolicy.allowsAutomatedAction(
+                "com.ss.android.ugc.aweme", "com.example.videobrowseassistant",
+                EngagementPolicy.Action.LIKE, true, 0, 5));
+        assertTrue(EngagementPolicy.allowsAutomatedAction(
+                "com.ss.android.ugc.aweme", "com.example.videobrowseassistant",
+                EngagementPolicy.Action.COMMENT_SEND, true, 0, 5));
     }
 }
