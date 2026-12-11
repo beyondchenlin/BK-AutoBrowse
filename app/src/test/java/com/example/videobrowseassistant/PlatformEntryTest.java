@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.graphics.Rect;
 import android.os.Looper;
 import android.os.PowerManager;
@@ -38,6 +39,11 @@ public class PlatformEntryTest {
         WindowService service = controller.get();
         try {
             String target = Platform.REDNOTE.packageName;
+            PackageInfo rednote = new PackageInfo();
+            rednote.packageName = target;
+            rednote.versionName = "9.00.0-test";
+            rednote.setLongVersionCode(9_000_001L);
+            Shadows.shadowOf(service.getPackageManager()).installPackage(rednote);
             startSession(service, target);
             service.foreground = Platform.DOUYIN.packageName;
             AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);
@@ -49,6 +55,7 @@ public class PlatformEntryTest {
                 service.foreground = target;
                 service.onAccessibilityEvent(event);
                 assertTrue(Diagnostics.all(service).contains("已确认 小红书 的窗口"));
+                assertTrue(Diagnostics.all(service).contains("本机版本 9.00.0-test (9000001) · Android API 34"));
             } finally {
                 event.recycle();
             }

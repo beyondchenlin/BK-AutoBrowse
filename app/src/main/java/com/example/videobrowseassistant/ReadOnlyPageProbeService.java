@@ -9,8 +9,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.pm.PackageInfo;
-import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.hardware.HardwareBuffer;
 import android.os.Build;
@@ -283,7 +281,7 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
             if (!power.isInteractive() || keyguard.isKeyguardLocked()) {
                 return null;
             }
-            return builder.build(request.target, versionOf(request.target), request.synthetic);
+            return builder.build(request.target, Platform.installedVersion(this, request.target), request.synthetic);
         } finally {
             if (window != null) {
                 recycleWindow(window);
@@ -375,20 +373,6 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
             } finally {
                 ContentScanner.recycle(child);
             }
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private String versionOf(String target) {
-        try {
-            PackageInfo info = getPackageManager().getPackageInfo(target, 0);
-            long code = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                    ? info.getLongVersionCode() : info.versionCode;
-            String name = info.versionName == null ? "" : info.versionName.trim();
-            String version = name + " (" + code + ")";
-            return version.length() <= 80 ? version : "";
-        } catch (PackageManager.NameNotFoundException exception) {
-            return "";
         }
     }
 

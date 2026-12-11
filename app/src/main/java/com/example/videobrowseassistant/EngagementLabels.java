@@ -104,6 +104,22 @@ final class EngagementLabels {
                 && control.state == State.ON;
     }
 
+    static Control agree(Control first, Control second) {
+        if (first.kind == Kind.NONE) {
+            return second;
+        }
+        if (second.kind == Kind.NONE) {
+            return first;
+        }
+        if (first.kind != second.kind) {
+            return new Control(Kind.NONE, State.CONFLICT);
+        }
+        if (first.state == State.UNKNOWN) {
+            return second;
+        }
+        return new Control(first.kind, combine(first.state, second.state));
+    }
+
     private static State combine(State fromAction, State fromState) {
         if (fromState == State.UNKNOWN || fromAction == fromState) {
             return fromAction;

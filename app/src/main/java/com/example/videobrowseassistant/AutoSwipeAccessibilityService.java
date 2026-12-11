@@ -1070,7 +1070,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (!listExitRecoveryLaunched && runner.consumeClearTaskOnNextLaunch()) {
             persistRunner();
         }
-        Diagnostics.info(this, "已确认 " + Platform.labelFor(packageName) + " 的窗口，继续任务。");
+        String installedVersion = Platform.installedVersion(this, packageName);
+        Diagnostics.info(this, "已确认 " + Platform.labelFor(packageName) + " 的窗口，继续任务。"
+                + " 本机版本 " + (installedVersion.isEmpty() ? "未知" : installedVersion)
+                + " · Android API " + Build.VERSION.SDK_INT + "。");
         lastPageInspection = null;
         lastPageInspectionAt = 0L;
         onTargetEvent();
@@ -1419,7 +1422,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         try {
             if (!budget.hasTime()) {
                 Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
-                        + " 互动控件检查超时，跳过本条互动并继续上滑流程。");
+                        + " 互动控件检查超时，跳过本条互动并继续上滑流程（" + scan.diagnosticCounts() + "）。");
                 finishEngagementAndSwipe();
                 return;
             }
@@ -1485,7 +1488,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         switch (step) {
             case CLICK_LIKE:
                 if (scan.likeNode == null) {
-                    logUnavailableControl("点赞", scan.likeMatches);
+                    logUnavailableControl("点赞", scan.likeMatches, scan);
                     return false;
                 }
                 acted = EngagementActions.click(scan.likeNode);
@@ -1496,7 +1499,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 break;
             case CLICK_FAVORITE:
                 if (scan.favoriteNode == null) {
-                    logUnavailableControl("收藏", scan.favoriteMatches);
+                    logUnavailableControl("收藏", scan.favoriteMatches, scan);
                     return false;
                 }
                 acted = EngagementActions.click(scan.favoriteNode);
@@ -1539,13 +1542,13 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 Diagnostics.info(this, "当前帖子已收藏，跳过收藏。");
                 return false;
             case SKIP_LIKE_MISSING:
-                logUnavailableControl("点赞", scan.likeMatches);
+                logUnavailableControl("点赞", scan.likeMatches, scan);
                 return false;
             case SKIP_LIKE_UNKNOWN:
                 Diagnostics.info(this, "计划点赞，控件状态无法确认，跳过本条点赞。");
                 return false;
             case SKIP_FAVORITE_MISSING:
-                logUnavailableControl("收藏", scan.favoriteMatches);
+                logUnavailableControl("收藏", scan.favoriteMatches, scan);
                 return false;
             case SKIP_FAVORITE_UNKNOWN:
                 Diagnostics.info(this, "计划收藏，控件状态无法确认，跳过本条收藏。");
@@ -1555,15 +1558,15 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 return false;
             case SKIP_COMMENT_MISSING:
                 if (engagementPhase == EngagementPlanner.Phase.COMMENT_FILL) {
-                    logUnavailableControl("评论输入", scan.editableMatches);
+                    logUnavailableControl("评论输入", scan.editableMatches, scan);
                 } else if (engagementPhase == EngagementPlanner.Phase.COMMENT_SEND) {
                     if (scan.editableNode == null) {
-                        logUnavailableControl("评论输入", scan.editableMatches);
+                        logUnavailableControl("评论输入", scan.editableMatches, scan);
                     } else {
-                        logUnavailableControl("评论发送", scan.commentSendMatches);
+                        logUnavailableControl("评论发送", scan.commentSendMatches, scan);
                     }
                 } else {
-                    logUnavailableControl("评论入口", scan.commentOpenMatches);
+                    logUnavailableControl("评论入口", scan.commentOpenMatches, scan);
                 }
                 return false;
             default:
@@ -1575,11 +1578,12 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         return acted;
     }
 
-    private void logUnavailableControl(String action, int matches) {
+    private void logUnavailableControl(String action, int matches, EngagementActions.Scan scan) {
         String reason = matches == 0 ? "未找到对应控件"
                 : matches == 1 ? "控件当前不可用" : "找到 " + matches + " 个候选，无法确定正确控件";
+        String counts = matches == 0 ? "（" + scan.diagnosticCounts() + "）" : "";
         Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
-                + " 计划" + action + "，" + reason + "。");
+                + " 计划" + action + "，" + reason + counts + "。");
     }
 
     /**

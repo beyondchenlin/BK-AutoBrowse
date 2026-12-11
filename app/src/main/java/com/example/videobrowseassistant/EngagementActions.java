@@ -7,12 +7,15 @@ import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.regex.Pattern;
 
 /**
  * Finds and activates like / favorite / comment controls in the active accessibility tree.
  * Recycles every node it allocates except the caller's root.
  */
 final class EngagementActions {
+    private static final Pattern COUNT_ONLY = Pattern.compile("[0-9]+(?:[.,][0-9]+)*\\s*[万亿kmw]?");
+
     static final class Scan {
         EngagementLabels.Control like =
                 new EngagementLabels.Control(EngagementLabels.Kind.NONE, EngagementLabels.State.UNKNOWN);
@@ -23,6 +26,12 @@ final class EngagementActions {
         int commentOpenMatches;
         int commentSendMatches;
         int editableMatches;
+        int visibleNodes;
+        int clickableNodes;
+        int countOnlyNodes;
+        int clickableNodesWithId;
+        int labeledClickNodes;
+        boolean partial;
         boolean folderPickerVisible;
         AccessibilityNodeInfo likeNode;
         AccessibilityNodeInfo favoriteNode;
@@ -34,6 +43,12 @@ final class EngagementActions {
             return editableNode != null && !editableNode.isShowingHintText()
                     && draft != null && !draft.isEmpty()
                     && editableNode.getText() != null && draft.contentEquals(editableNode.getText());
+        }
+
+        String diagnosticCounts() {
+            return (partial ? "部分读取 " : "读取 ") + visibleNodes + " 节点，可点击 " + clickableNodes
+                    + "，纯数字 " + countOnlyNodes + "，有控件 ID " + clickableNodesWithId
+                    + "，有点击动作标签 " + labeledClickNodes;
         }
 
         void recycleOwned() {
@@ -78,6 +93,7 @@ final class EngagementActions {
                 if (!node.isVisibleToUser()) {
                     continue;
                 }
+                scan.visibleNodes++;
                 if (node.isEditable() && !node.isPassword()) {
                     scan.editableMatches++;
                     if (scan.editableMatches == 1) {
@@ -90,78 +106,15 @@ final class EngagementActions {
                 CharSequence description = firstLabel(node);
                 node.getBoundsInScreen(bounds);
                 String labelText = description == null ? "" : description.toString();
-                // Bottom nav / center publish "+" must never become like / favorite / send.
-                if (BottomChromePolicy.isForbiddenEngagementTarget(
+                if (!node.isEditable() && !node.isPassword() && !BottomChromePolicy.isForbiddenEngagementTarget(
                         bounds.left, bounds.top, bounds.right, bounds.bottom,
                         screenWidth, screenHeight, labelText)) {
-                    int chromeChildren = Math.min(node.getChildCount(), PageStructure.MAX_CHILDREN);
-                    for (int index = 0;
-                         index < chromeChildren && visited + pending.size() < PageStructure.MAX_NODES
-                                 && budget.hasTime(); index++) {
-                        AccessibilityNodeInfo child = node.getChild(index);
-                        if (child != null) {
-                            pending.addLast(child);
-                        }
-                    }
-                    continue;
+                    inspectControl(scan, node, description, expectedPackage, budget);
                 }
-                CharSequence state = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                        ? node.getStateDescription() : null;
-                EngagementLabels.Control control = EngagementLabels.classify(description, state);
-                if (control.kind == EngagementLabels.Kind.NONE && !node.isEditable()) {
-                    control = EngagementLabels.classify(node.getText(), state);
-                }
-                if (control.state == EngagementLabels.State.UNKNOWN && node.isCheckable()
-                        && (control.kind == EngagementLabels.Kind.LIKE
-                        || control.kind == EngagementLabels.Kind.FAVORITE)) {
-                    control = new EngagementLabels.Control(control.kind,
-                            node.isChecked() ? EngagementLabels.State.ON
-                                    : EngagementLabels.State.OFF);
-                }
-                if (control.kind == EngagementLabels.Kind.FOLDER_PICKER) {
-                    scan.folderPickerVisible = true;
-                } else if (control.kind == EngagementLabels.Kind.LIKE) {
-                    scan.likeMatches++;
-                    if (scan.likeMatches == 1) {
-                        scan.like = control;
-                        scan.likeNode = clickableAncestor(node, expectedPackage, budget);
-                    } else {
-                        scan.like = new EngagementLabels.Control(
-                                EngagementLabels.Kind.NONE, EngagementLabels.State.UNKNOWN);
-                        ContentScanner.recycle(scan.likeNode);
-                        scan.likeNode = null;
-                    }
-                } else if (control.kind == EngagementLabels.Kind.FAVORITE) {
-                    scan.favoriteMatches++;
-                    if (scan.favoriteMatches == 1) {
-                        scan.favorite = control;
-                        scan.favoriteNode = clickableAncestor(node, expectedPackage, budget);
-                    } else {
-                        scan.favorite = new EngagementLabels.Control(
-                                EngagementLabels.Kind.NONE, EngagementLabels.State.UNKNOWN);
-                        ContentScanner.recycle(scan.favoriteNode);
-                        scan.favoriteNode = null;
-                    }
-                } else if (control.kind == EngagementLabels.Kind.COMMENT_OPEN) {
-                    scan.commentOpenMatches++;
-                    if (scan.commentOpenMatches == 1) {
-                        scan.commentOpenNode = clickableAncestor(node, expectedPackage, budget);
-                    } else {
-                        ContentScanner.recycle(scan.commentOpenNode);
-                        scan.commentOpenNode = null;
-                    }
-                } else if (control.kind == EngagementLabels.Kind.COMMENT_SEND) {
-                    scan.commentSendMatches++;
-                    if (scan.commentSendMatches == 1) {
-                        scan.commentSendNode = clickableAncestor(node, expectedPackage, budget);
-                    } else {
-                        ContentScanner.recycle(scan.commentSendNode);
-                        scan.commentSendNode = null;
-                    }
-                }
-
-                int children = Math.min(node.getChildCount(), PageStructure.MAX_CHILDREN);
-                for (int index = 0;
+                int childCount = node.getChildCount();
+                int children = Math.min(childCount, PageStructure.MAX_CHILDREN);
+                int index = 0;
+                for (;
                      index < children && visited + pending.size() < PageStructure.MAX_NODES
                              && budget.hasTime(); index++) {
                     AccessibilityNodeInfo child = node.getChild(index);
@@ -169,14 +122,78 @@ final class EngagementActions {
                         pending.addLast(child);
                     }
                 }
+                scan.partial |= index < childCount;
             } finally {
                 ContentScanner.recycle(node);
             }
         }
+        scan.partial |= !pending.isEmpty();
         while (!pending.isEmpty()) {
             ContentScanner.recycle(pending.removeFirst());
         }
         return scan;
+    }
+
+    private static void inspectControl(Scan scan, AccessibilityNodeInfo node, CharSequence description,
+                                       String expectedPackage, AccessibilityReadBudget budget) {
+        AccessibilityNodeInfo.AccessibilityAction click = standardClick(node);
+        CharSequence actionLabel = click == null ? null : click.getLabel();
+        if (click != null || node.isClickable()) {
+            scan.clickableNodes++;
+            if (node.getViewIdResourceName() != null) {
+                scan.clickableNodesWithId++;
+            }
+            if (COUNT_ONLY.matcher(EngagementLabels.canonical(description)).matches()) {
+                scan.countOnlyNodes++;
+            }
+            if (!EngagementLabels.canonical(actionLabel).isEmpty()) {
+                scan.labeledClickNodes++;
+            }
+        }
+        CharSequence state = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? node.getStateDescription() : null;
+        EngagementLabels.Control control = EngagementLabels.classify(description, state);
+        if (control.kind == EngagementLabels.Kind.NONE) {
+            control = EngagementLabels.classify(node.getText(), state);
+        }
+        control = EngagementLabels.agree(control, EngagementLabels.classify(actionLabel, state));
+        if (node.isCheckable() && (control.kind == EngagementLabels.Kind.LIKE
+                || control.kind == EngagementLabels.Kind.FAVORITE)) {
+            EngagementLabels.State checked = node.isChecked() ? EngagementLabels.State.ON : EngagementLabels.State.OFF;
+            control = EngagementLabels.agree(control, new EngagementLabels.Control(control.kind, checked));
+        }
+        switch (control.kind) {
+            case FOLDER_PICKER:
+                scan.folderPickerVisible = true;
+                break;
+            case LIKE:
+                scan.likeMatches++;
+                ContentScanner.recycle(scan.likeNode);
+                scan.like = scan.likeMatches == 1 ? control
+                        : new EngagementLabels.Control(EngagementLabels.Kind.NONE, EngagementLabels.State.UNKNOWN);
+                scan.likeNode = scan.likeMatches == 1 ? clickableAncestor(node, expectedPackage, budget) : null;
+                break;
+            case FAVORITE:
+                scan.favoriteMatches++;
+                ContentScanner.recycle(scan.favoriteNode);
+                scan.favorite = scan.favoriteMatches == 1 ? control
+                        : new EngagementLabels.Control(EngagementLabels.Kind.NONE, EngagementLabels.State.UNKNOWN);
+                scan.favoriteNode = scan.favoriteMatches == 1 ? clickableAncestor(node, expectedPackage, budget) : null;
+                break;
+            case COMMENT_OPEN:
+                scan.commentOpenMatches++;
+                ContentScanner.recycle(scan.commentOpenNode);
+                scan.commentOpenNode = scan.commentOpenMatches == 1
+                        ? clickableAncestor(node, expectedPackage, budget) : null;
+                break;
+            case COMMENT_SEND:
+                scan.commentSendMatches++;
+                ContentScanner.recycle(scan.commentSendNode);
+                scan.commentSendNode = scan.commentSendMatches == 1
+                        ? clickableAncestor(node, expectedPackage, budget) : null;
+                break;
+            default:
+                break;
+        }
     }
 
     static boolean click(AccessibilityNodeInfo node) {
@@ -201,11 +218,20 @@ final class EngagementActions {
         if (description != null && description.length() > 0 && description.length() <= 48) {
             return description;
         }
-        CharSequence text = node.isEditable() ? null : node.getText();
+        CharSequence text = node.isEditable() || node.isPassword() ? null : node.getText();
         if (text != null && text.length() > 0 && text.length() <= 48) {
             return text;
         }
         return description;
+    }
+
+    private static AccessibilityNodeInfo.AccessibilityAction standardClick(AccessibilityNodeInfo node) {
+        for (AccessibilityNodeInfo.AccessibilityAction action : node.getActionList()) {
+            if (action.getId() == AccessibilityNodeInfo.ACTION_CLICK) {
+                return action;
+            }
+        }
+        return null;
     }
 
     private static AccessibilityNodeInfo clickableAncestor(
@@ -216,7 +242,7 @@ final class EngagementActions {
                 break;
             }
             if (current.isEnabled() && current.isVisibleToUser()
-                    && (current.isClickable() || current.isCheckable())) {
+                    && (current.isClickable() || current.isCheckable() || standardClick(current) != null)) {
                 return current;
             }
             AccessibilityNodeInfo parent = current.getParent();

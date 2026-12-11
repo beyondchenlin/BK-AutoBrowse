@@ -1,5 +1,10 @@
 package com.example.videobrowseassistant;
 
+import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.os.Build;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -66,6 +71,21 @@ enum Platform {
     static String labelFor(String packageName) {
         Platform platform = fromPackage(packageName);
         return platform == null ? "未知平台" : platform.label;
+    }
+
+    /** Reads the installed build for local diagnostics and evidence collected on that device. */
+    @SuppressWarnings("deprecation")
+    static String installedVersion(Context context, String packageName) {
+        try {
+            PackageInfo info = context.getPackageManager().getPackageInfo(packageName, 0);
+            long code = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? info.getLongVersionCode() : info.versionCode;
+            String name = info.versionName == null ? "" : info.versionName.trim();
+            String version = name.isEmpty() ? Long.toString(code) : name + " (" + code + ")";
+            return version.matches("[A-Za-z0-9._+() -]{1,80}") ? version : "";
+        } catch (PackageManager.NameNotFoundException exception) {
+            return "";
+        }
     }
 
     static List<String> packageNames() {
