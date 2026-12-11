@@ -74,6 +74,8 @@ android {
     lint {
         abortOnError true
         warningsAsErrors true
+        // Keep upgrades of the pinned build toolchain separate from app lint failures.
+        informational.add('AndroidGradlePluginVersion')
     }
 }
 
