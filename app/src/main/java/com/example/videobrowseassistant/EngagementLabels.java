@@ -1,9 +1,16 @@
 package com.example.videobrowseassistant;
 
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Pure label / state classification for engagement controls. No Android types. */
 final class EngagementLabels {
+    private static final Pattern COUNTED_CONTROL = Pattern.compile(
+            "^(点赞|未点赞|已点赞|取消点赞|收藏|未收藏|已收藏|取消收藏|评论|查看评论|打开评论)"
+                    + "[,，:：\\s]*[0-9]+(?:[.,][0-9]+)*\\s*[万亿kmw]?\\s*(?:次|条)?"
+                    + "(?:[,，\\s]+(未点赞|已点赞|未收藏|已收藏))?$");
+
     enum Kind {
         NONE,
         LIKE,
@@ -16,7 +23,8 @@ final class EngagementLabels {
     enum State {
         UNKNOWN,
         OFF,
-        ON
+        ON,
+        CONFLICT
     }
 
     static final class Control {
@@ -37,6 +45,17 @@ final class EngagementLabels {
         String state = canonical(stateDescription);
         if (action.isEmpty()) {
             return new Control(Kind.NONE, State.UNKNOWN);
+        }
+        Matcher counted = COUNTED_CONTROL.matcher(action);
+        if (counted.matches()) {
+            action = counted.group(1);
+            String inlineState = counted.group(2);
+            if (inlineState != null) {
+                if (!state.isEmpty() && !state.equals(inlineState)) {
+                    return new Control(classify(action, null).kind, State.CONFLICT);
+                }
+                state = inlineState;
+            }
         }
         if (isFolderPicker(action)) {
             return new Control(Kind.FOLDER_PICKER, State.UNKNOWN);
@@ -76,8 +95,7 @@ final class EngagementLabels {
         if (control.kind == Kind.COMMENT_OPEN || control.kind == Kind.COMMENT_SEND) {
             return true;
         }
-        // LIKE / FAVORITE: never click when already ON; OFF or unknown base label may activate.
-        return control.state != State.ON;
+        return control.state == State.OFF;
     }
 
     static boolean alreadyActive(Control control) {
@@ -90,7 +108,7 @@ final class EngagementLabels {
         if (fromState == State.UNKNOWN || fromAction == fromState) {
             return fromAction;
         }
-        return State.UNKNOWN;
+        return State.CONFLICT;
     }
 
     private static State likeState(String state) {
@@ -146,8 +164,8 @@ final class EngagementLabels {
     }
 
     private static boolean isCommentSend(String action) {
-        return "发送".equals(action) || "发布".equals(action) || "发送评论".equals(action)
-                || "发布评论".equals(action) || "send".equals(action) || "post".equals(action)
+        return "发送".equals(action) || "发送评论".equals(action)
+                || "发布评论".equals(action) || "send".equals(action)
                 || "send comment".equals(action) || "post comment".equals(action);
     }
 

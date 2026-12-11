@@ -107,6 +107,37 @@ public class EngagementPlannerTest {
     }
 
     @Test
+    public void unrelatedEditableFieldCannotStartAComment() {
+        assertEquals(EngagementPlanner.Step.SKIP_COMMENT_MISSING, EngagementPlanner.decide(snap(
+                true, false, DOUYIN, false, false, true, none(), none(),
+                false, true, true, false, true, EngagementPlanner.Phase.COMMENT_OPEN)));
+        assertEquals(EngagementPlanner.Step.SKIP_COMMENT_MISSING, EngagementPlanner.decide(snap(
+                true, false, DOUYIN, false, false, true, none(), none(),
+                false, true, false, false, true, EngagementPlanner.Phase.COMMENT_SEND)));
+    }
+
+    @Test
+    public void countedLabelsRespectExplicitLikeAndFavoriteState() {
+        assertEquals(EngagementLabels.Kind.COMMENT_OPEN,
+                EngagementLabels.classify("评论，1.2万条", null).kind);
+        assertTrue(EngagementLabels.shouldActivate(
+                EngagementLabels.classify("未点赞，1,234", null)));
+        assertTrue(EngagementLabels.alreadyActive(
+                EngagementLabels.classify("收藏 58，已收藏", null)));
+        assertEquals(EngagementLabels.Kind.NONE,
+                EngagementLabels.classify("这条有 123 人点赞", null).kind);
+        assertEquals(EngagementLabels.Kind.NONE, EngagementLabels.classify("发布", null).kind);
+        assertFalse(EngagementLabels.shouldActivate(
+                EngagementLabels.classify("点赞 123，未点赞", "已点赞")));
+        assertFalse(EngagementLabels.shouldActivate(
+                EngagementLabels.classify("点赞 123", null)));
+        assertEquals(EngagementPlanner.Step.SKIP_LIKE_UNKNOWN, EngagementPlanner.decide(snap(
+                true, false, DOUYIN, true, false, false,
+                EngagementLabels.classify("点赞 123", null), none(),
+                false, false, false, false, false, EngagementPlanner.Phase.LIKE)));
+    }
+
+    @Test
     public void nonFirstPhasePackageDoesNotClickLike() {
         EngagementPlanner.Step step = EngagementPlanner.decide(snap(
                 true, false, WECHAT, true, true, true,

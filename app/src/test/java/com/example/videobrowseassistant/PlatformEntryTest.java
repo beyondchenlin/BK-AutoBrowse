@@ -128,6 +128,7 @@ public class PlatformEntryTest {
             service.foreground = null;
             ReflectionHelpers.callInstanceMethod(service, "runEngagementStep");
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+            assertTrue(Diagnostics.all(service).contains("本条互动未能读取目标窗口，窗口恢复后继续上滑"));
             assertTrue(Diagnostics.all(service).contains("前台窗口暂不可读取，保留进度并重试"));
             assertEquals(0, Shadows.shadowOf(service).getGesturesDispatched().size());
 
@@ -138,6 +139,72 @@ public class PlatformEntryTest {
         } finally {
             controller.destroy();
         }
+    }
+
+    @Test
+    public void missingLikeAtFourOfFiveHandsOffToSwipeWithoutAnotherEngagementScan() {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        try {
+            String target = Platform.DOUYIN.packageName;
+            startSession(service, target, 5, 4);
+            SharedPreferences preferences = service.getSharedPreferences(SessionKeys.PREFS, Context.MODE_PRIVATE);
+            preferences.edit().putString(EngagementPlan.KEY_LIKE_ORDINALS, "4")
+                    .putString(EngagementPlan.KEY_FAVORITE_ORDINALS, "")
+                    .putString(EngagementPlan.KEY_COMMENT_ORDINALS, "").apply();
+            service.foreground = target;
+            notifyWindowChange(service, target);
+            Shadows.shadowOf(service).setCanDispatchGestures(true);
+            int rootReadsBeforeEngagement = service.rootReads;
+
+            ReflectionHelpers.callInstanceMethod(service, "runEngagementStep");
+
+            assertTrue(Diagnostics.all(service).contains("抖音 计划点赞，未找到对应控件"));
+            assertEquals(2, service.rootReads - rootReadsBeforeEngagement);
+            assertEquals(1, Shadows.shadowOf(service).getGesturesDispatched().size());
+            assertEquals(0, EngagementSession.likeCount(preferences));
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void commentSendRequiresThePreparedDraftInTheInput() {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        EngagementActions.Scan scan = new EngagementActions.Scan();
+        try {
+            startSession(service, Platform.DOUYIN.packageName, 5, 0);
+            SharedPreferences preferences = service.getSharedPreferences(SessionKeys.PREFS, Context.MODE_PRIVATE);
+            scan.editableNode = AccessibilityNodeInfo.obtain();
+            scan.commentSendNode = AccessibilityNodeInfo.obtain();
+            Shadows.shadowOf(scan.commentSendNode).setOnPerformActionListener(
+                    (action, arguments) -> action == AccessibilityNodeInfo.ACTION_CLICK);
+            String draft = "用户选定的草稿";
+
+            scan.editableNode.setText("其他文字");
+            assertFalse(performCommentSend(service, scan, draft));
+            scan.editableNode.setText(draft);
+            scan.editableNode.setShowingHintText(true);
+            assertFalse(performCommentSend(service, scan, draft));
+            assertEquals(0, EngagementSession.commentCount(preferences));
+
+            scan.editableNode.setShowingHintText(false);
+            assertTrue(performCommentSend(service, scan, draft));
+            assertEquals(1, EngagementSession.commentCount(preferences));
+            assertTrue(Diagnostics.all(service).contains("已提交评论发送操作，结果待核验"));
+        } finally {
+            scan.recycleOwned();
+            controller.destroy();
+        }
+    }
+
+    private boolean performCommentSend(WindowService service, EngagementActions.Scan scan, String draft) {
+        return ReflectionHelpers.callInstanceMethod(service, "performEngagementStep",
+                ClassParameter.from(EngagementPlanner.Step.class, EngagementPlanner.Step.CLICK_COMMENT_SEND),
+                ClassParameter.from(EngagementActions.Scan.class, scan),
+                ClassParameter.from(String.class, draft));
     }
 
     @Test

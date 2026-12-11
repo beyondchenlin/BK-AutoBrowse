@@ -11,9 +11,11 @@ final class EngagementPlanner {
         CLICK_LIKE,
         SKIP_LIKE_ALREADY,
         SKIP_LIKE_MISSING,
+        SKIP_LIKE_UNKNOWN,
         CLICK_FAVORITE,
         SKIP_FAVORITE_ALREADY,
         SKIP_FAVORITE_MISSING,
+        SKIP_FAVORITE_UNKNOWN,
         SKIP_FAVORITE_FOLDER_AMBIGUOUS,
         CLICK_COMMENT_OPEN,
         CLICK_COMMENT_SEND,
@@ -111,10 +113,13 @@ final class EngagementPlanner {
     }
 
     static Step decide(Snapshot snap) {
+        return decide(snap, snap == null ? Phase.DONE : snap.phase);
+    }
+
+    static Step decide(Snapshot snap, Phase phase) {
         if (snap == null || !snap.sessionRunning || snap.paused) {
             return Step.BLOCKED;
         }
-        Phase phase = snap.phase;
         while (true) {
             switch (phase) {
                 case LIKE:
@@ -127,9 +132,9 @@ final class EngagementPlanner {
                     if (EngagementLabels.alreadyActive(snap.like)) {
                         return Step.SKIP_LIKE_ALREADY;
                     }
-                    if (snap.like.kind == EngagementLabels.Kind.LIKE
-                            && EngagementLabels.shouldActivate(snap.like)) {
-                        return Step.CLICK_LIKE;
+                    if (snap.like.kind == EngagementLabels.Kind.LIKE) {
+                        return EngagementLabels.shouldActivate(snap.like)
+                                ? Step.CLICK_LIKE : Step.SKIP_LIKE_UNKNOWN;
                     }
                     return Step.SKIP_LIKE_MISSING;
 
@@ -146,9 +151,9 @@ final class EngagementPlanner {
                     if (EngagementLabels.alreadyActive(snap.favorite)) {
                         return Step.SKIP_FAVORITE_ALREADY;
                     }
-                    if (snap.favorite.kind == EngagementLabels.Kind.FAVORITE
-                            && EngagementLabels.shouldActivate(snap.favorite)) {
-                        return Step.CLICK_FAVORITE;
+                    if (snap.favorite.kind == EngagementLabels.Kind.FAVORITE) {
+                        return EngagementLabels.shouldActivate(snap.favorite)
+                                ? Step.CLICK_FAVORITE : Step.SKIP_FAVORITE_UNKNOWN;
                     }
                     return Step.SKIP_FAVORITE_MISSING;
 
@@ -157,10 +162,6 @@ final class EngagementPlanner {
                             snap.targetPackage, snap.ownPackage, EngagementPolicy.Action.COMMENT_SEND,
                             true, snap.commentCount, snap.maximumCount)) {
                         phase = Phase.COMMENT_DISMISS;
-                        continue;
-                    }
-                    if (snap.hasEditableInput) {
-                        phase = Phase.COMMENT_FILL;
                         continue;
                     }
                     if (snap.hasCommentOpen) {
@@ -188,7 +189,7 @@ final class EngagementPlanner {
                         phase = Phase.COMMENT_DISMISS;
                         continue;
                     }
-                    if (snap.hasCommentSend) {
+                    if (snap.hasCommentSend && snap.hasEditableInput) {
                         return Step.CLICK_COMMENT_SEND;
                     }
                     return Step.SKIP_COMMENT_MISSING;
@@ -213,10 +214,12 @@ final class EngagementPlanner {
             case CLICK_LIKE:
             case SKIP_LIKE_ALREADY:
             case SKIP_LIKE_MISSING:
+            case SKIP_LIKE_UNKNOWN:
                 return Phase.FAVORITE;
             case CLICK_FAVORITE:
             case SKIP_FAVORITE_ALREADY:
             case SKIP_FAVORITE_MISSING:
+            case SKIP_FAVORITE_UNKNOWN:
                 return Phase.COMMENT_OPEN;
             case SKIP_FAVORITE_FOLDER_AMBIGUOUS:
             case CLICK_COMMENT_OPEN:

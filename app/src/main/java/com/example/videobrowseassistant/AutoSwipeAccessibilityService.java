@@ -92,7 +92,6 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private PageStateClassifier.Result lastPageInspection;
     private EngagementPlanner.Phase engagementPhase = EngagementPlanner.Phase.LIKE;
     private boolean engagementScheduled;
-    private boolean engagementInFlight;
     /** True from the start of per-video engagement until it finishes and hands off to swipe. */
     private boolean engagementBusy;
     /** Session-wide video ordinal for which engagement already finished; skip re-engage on retry. */
@@ -396,7 +395,6 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         resetSurfaceAssist();
         swipeCount = 0;
         engagementPhase = EngagementPlanner.Phase.LIKE;
-        engagementInFlight = false;
         engagementBusy = false;
         lastEngagedOrdinal = -1;
         commentSurfaceTouched = false;
@@ -523,7 +521,6 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             firstGestureRecorded = false;
             listExitRecoveryLaunched = false;
             engagementPhase = EngagementPlanner.Phase.LIKE;
-            engagementInFlight = false;
             cancelPendingEngagement();
             markProgressAndArmWatchdog();
             notifications.publish(preferences, progressMessage(R.string.phase_in_foreground));
@@ -637,7 +634,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
                     + (activePackage.isEmpty() ? " 前台窗口仍无法读取，已刷 " : " 确认离开前台，已刷 ")
                     + runner.activeVideos() + "/" + runner.quota()
-                    + "，任务等待返回（" + reason + "）。");
+                    + "，任务等待返回（" + reason
+                    + (activePackage.isEmpty() ? "" : "；活动窗口 " + activePackage) + "）。");
         }
     }
 
@@ -1251,7 +1249,6 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         }
         engagementBusy = true;
         engagementPhase = EngagementPlanner.Phase.LIKE;
-        engagementInFlight = false;
         commentSurfaceTouched = false;
         commentFillAttempts = 0;
         commentDismissAttempts = 0;
@@ -1405,6 +1402,11 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         AccessibilityReadBudget budget = new AccessibilityReadBudget();
         AccessibilityNodeInfo root = obtainTargetApplicationRoot(budget);
         if (root == null) {
+            if (engagementPhase == EngagementPlanner.Phase.LIKE) {
+                markCurrentEngagementFinished();
+                Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
+                        + " 本条互动未能读取目标窗口，窗口恢复后继续上滑。");
+            }
             checkPossibleTargetDeparture("互动检查时未找到目标窗口");
             return;
         }
@@ -1414,49 +1416,93 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         } finally {
             ContentScanner.recycle(root);
         }
-        if (!budget.hasTime()) {
+        try {
+            if (!budget.hasTime()) {
+                Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
+                        + " 互动控件检查超时，跳过本条互动并继续上滑流程。");
+                finishEngagementAndSwipe();
+                return;
+            }
+            String draft = EngagementSession.resolveCommentDraft(preferences, System.currentTimeMillis(),
+                    swipeCount);
+            EngagementPlanner.Snapshot snapshot = new EngagementPlanner.Snapshot(
+                    SessionStore.isRunning(preferences),
+                    InteractionSession.isPaused(preferences),
+                    runner.targetPackage(),
+                    getPackageName(),
+                    likeDue, favoriteDue, commentDue,
+                    likeCount, favoriteCount, commentCount,
+                    EngagementSession.MAX_ACTIONS_PER_SESSION,
+                    scan.like,
+                    scan.favorite,
+                    scan.commentOpenNode != null,
+                    scan.commentSendNode != null,
+                    scan.editableNode != null,
+                    scan.folderPickerVisible,
+                    draft != null && !draft.isEmpty(),
+                    engagementPhase,
+                    commentSurfaceTouched,
+                    commentFillAttempts,
+                    commentDismissAttempts);
+            processEngagementScan(snapshot, scan, draft);
+        } finally {
             scan.recycleOwned();
-            Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
-                    + " 互动控件检查超时，跳过本条互动并继续上滑流程。");
-            finishEngagementAndSwipe();
-            return;
         }
-        String draft = EngagementSession.resolveCommentDraft(preferences, System.currentTimeMillis(),
-                swipeCount);
-        EngagementPlanner.Snapshot snapshot = new EngagementPlanner.Snapshot(
-                SessionStore.isRunning(preferences),
-                InteractionSession.isPaused(preferences),
-                runner.targetPackage(),
-                getPackageName(),
-                likeDue, favoriteDue, commentDue,
-                likeCount, favoriteCount, commentCount,
-                EngagementSession.MAX_ACTIONS_PER_SESSION,
-                scan.like,
-                scan.favorite,
-                scan.hasCommentOpen,
-                scan.hasCommentSend,
-                scan.hasEditableInput,
-                scan.folderPickerVisible,
-                draft != null && !draft.isEmpty(),
-                engagementPhase,
-                commentSurfaceTouched,
-                commentFillAttempts,
-                commentDismissAttempts);
-        EngagementPlanner.Step step = EngagementPlanner.decide(snapshot);
-        boolean acted = false;
+    }
+
+    private void processEngagementScan(
+            EngagementPlanner.Snapshot snapshot, EngagementActions.Scan scan, String draft) {
+        // Skips leave the UI unchanged. Reuse this scan until an action can change the window.
+        while (canAct()) {
+            EngagementPlanner.Step step = EngagementPlanner.decide(snapshot, engagementPhase);
+            if (step == EngagementPlanner.Step.PROCEED_SWIPE || step == EngagementPlanner.Step.BLOCKED) {
+                finishEngagementAndSwipe();
+                return;
+            }
+            if (step == EngagementPlanner.Step.RETRY_COMMENT_FILL) {
+                commentFillAttempts++;
+                Diagnostics.info(this, "评论输入框等待中（候选 " + scan.editableMatches + " 个，"
+                        + commentFillAttempts + "/" + CommentPanelPolicy.MAX_FILL_ATTEMPTS + "）。");
+                scheduleEngagementStep(COMMENT_FILL_RETRY_DELAY_MS);
+                return;
+            }
+            if (step == EngagementPlanner.Step.TAP_DISMISS_COMMENT) {
+                dispatchCommentDismissTap();
+                return;
+            }
+            boolean acted = performEngagementStep(step, scan, draft);
+            if (acted) {
+                engagementPhase = EngagementPlanner.advanceAfterAction(engagementPhase, step);
+                scheduleEngagementStep(ENGAGEMENT_STEP_DELAY_MS);
+                return;
+            }
+            engagementPhase = EngagementPlanner.advanceAfterUnperformedStep(step);
+        }
+    }
+
+    private boolean performEngagementStep(EngagementPlanner.Step step, EngagementActions.Scan scan, String draft) {
+        boolean acted;
         switch (step) {
             case CLICK_LIKE:
+                if (scan.likeNode == null) {
+                    logUnavailableControl("点赞", scan.likeMatches);
+                    return false;
+                }
                 acted = EngagementActions.click(scan.likeNode);
                 if (acted) {
                     EngagementSession.incrementLike(preferences);
-                    Diagnostics.info(this, "已自动点赞。");
+                    Diagnostics.info(this, "已提交点赞操作，结果待核验。");
                 }
                 break;
             case CLICK_FAVORITE:
+                if (scan.favoriteNode == null) {
+                    logUnavailableControl("收藏", scan.favoriteMatches);
+                    return false;
+                }
                 acted = EngagementActions.click(scan.favoriteNode);
                 if (acted) {
                     EngagementSession.incrementFavorite(preferences);
-                    Diagnostics.info(this, "已自动收藏。");
+                    Diagnostics.info(this, "已提交收藏操作，结果待核验。");
                 }
                 break;
             case CLICK_COMMENT_OPEN:
@@ -1474,73 +1520,66 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                     Diagnostics.info(this, "已填入评论草稿，准备发送。");
                 }
                 break;
-            case RETRY_COMMENT_FILL:
-                commentFillAttempts++;
-                commentSurfaceTouched = true;
-                Diagnostics.info(this, "评论输入框尚未就绪，等待后重试（"
-                        + commentFillAttempts + "/" + CommentPanelPolicy.MAX_FILL_ATTEMPTS + "）。");
-                scan.recycleOwned();
-                scheduleEngagementStep(COMMENT_FILL_RETRY_DELAY_MS);
-                return;
             case CLICK_COMMENT_SEND:
+                if (!scan.containsDraft(draft)) {
+                    Diagnostics.info(this, "计划评论，未在唯一输入框核对到已填草稿，跳过发送。");
+                    return false;
+                }
                 acted = EngagementActions.click(scan.commentSendNode);
                 if (acted) {
                     commentSurfaceTouched = true;
                     EngagementSession.incrementComment(preferences);
-                    Diagnostics.info(this, "已自动发送评论。");
+                    Diagnostics.info(this, "已提交评论发送操作，结果待核验。");
                 }
                 break;
-            case TAP_DISMISS_COMMENT:
-                scan.recycleOwned();
-                if (!CommentPanelPolicy.allowGlobalBackToCloseComment()) {
-                    dispatchCommentDismissTap();
-                }
-                return;
             case SKIP_LIKE_ALREADY:
                 Diagnostics.info(this, "当前帖子已点赞，跳过点赞。");
-                break;
+                return false;
             case SKIP_FAVORITE_ALREADY:
                 Diagnostics.info(this, "当前帖子已收藏，跳过收藏。");
-                break;
+                return false;
             case SKIP_LIKE_MISSING:
-                Diagnostics.info(this, "计划点赞，未找到可用的点赞控件。");
-                break;
+                logUnavailableControl("点赞", scan.likeMatches);
+                return false;
+            case SKIP_LIKE_UNKNOWN:
+                Diagnostics.info(this, "计划点赞，控件状态无法确认，跳过本条点赞。");
+                return false;
             case SKIP_FAVORITE_MISSING:
-                Diagnostics.info(this, "计划收藏，未找到可用的收藏控件。");
-                break;
+                logUnavailableControl("收藏", scan.favoriteMatches);
+                return false;
+            case SKIP_FAVORITE_UNKNOWN:
+                Diagnostics.info(this, "计划收藏，控件状态无法确认，跳过本条收藏。");
+                return false;
             case SKIP_FAVORITE_FOLDER_AMBIGUOUS:
                 Diagnostics.info(this, "收藏夹选择不唯一，已跳过自动收藏。");
-                break;
+                return false;
             case SKIP_COMMENT_MISSING:
-                Diagnostics.info(this, "计划评论，评论入口、输入框或发送控件未就绪。");
-                break;
-            case BLOCKED:
-            case PROCEED_SWIPE:
+                if (engagementPhase == EngagementPlanner.Phase.COMMENT_FILL) {
+                    logUnavailableControl("评论输入", scan.editableMatches);
+                } else if (engagementPhase == EngagementPlanner.Phase.COMMENT_SEND) {
+                    if (scan.editableNode == null) {
+                        logUnavailableControl("评论输入", scan.editableMatches);
+                    } else {
+                        logUnavailableControl("评论发送", scan.commentSendMatches);
+                    }
+                } else {
+                    logUnavailableControl("评论入口", scan.commentOpenMatches);
+                }
+                return false;
             default:
-                scan.recycleOwned();
-                engagementPhase = EngagementPlanner.Phase.DONE;
-                finishEngagementAndSwipe();
-                return;
+                return false;
         }
-        if (acted) {
-            engagementPhase = EngagementPlanner.advanceAfterAction(engagementPhase, step);
-            engagementInFlight = false;
-            scan.recycleOwned();
-            scheduleEngagementStep(ENGAGEMENT_STEP_DELAY_MS);
-            return;
-        }
-        if (step == EngagementPlanner.Step.CLICK_LIKE || step == EngagementPlanner.Step.CLICK_FAVORITE
-                || step == EngagementPlanner.Step.CLICK_COMMENT_OPEN || step == EngagementPlanner.Step.FILL_COMMENT
-                || step == EngagementPlanner.Step.CLICK_COMMENT_SEND) {
+        if (!acted) {
             Diagnostics.info(this, "互动控件未接受操作（" + step.name() + "），继续浏览。");
         }
-        engagementPhase = EngagementPlanner.advanceAfterUnperformedStep(step);
-        scan.recycleOwned();
-        if (engagementPhase == EngagementPlanner.Phase.DONE) {
-            finishEngagementAndSwipe();
-        } else {
-            scheduleEngagementStep(120L);
-        }
+        return acted;
+    }
+
+    private void logUnavailableControl(String action, int matches) {
+        String reason = matches == 0 ? "未找到对应控件"
+                : matches == 1 ? "控件当前不可用" : "找到 " + matches + " 个候选，无法确定正确控件";
+        Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
+                + " 计划" + action + "，" + reason + "。");
     }
 
     /**
@@ -1612,9 +1651,13 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
      * swipe, then hands off to {@link #dispatchSwipeIfAllowed()}.
      */
     private void finishEngagementAndSwipe() {
+        markCurrentEngagementFinished();
+        dispatchSwipeIfAllowed();
+    }
+
+    private void markCurrentEngagementFinished() {
         lastEngagedOrdinal = EngagementPlan.currentVideoOrdinal(preferences);
         engagementBusy = false;
-        dispatchSwipeIfAllowed();
     }
 
     // ---- Gestures ----------------------------------------------------------------------------
@@ -2209,7 +2252,6 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                                                            boolean fromGesture) {
         skipListProbeForCurrentVideo = false;
         engagementPhase = EngagementPlanner.Phase.LIKE;
-        engagementInFlight = false;
         cancelPendingEngagement();
         consecutiveGestureFailures = 0;
         platformPopupDismissAttempts = 0;
@@ -2709,7 +2751,6 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         gestureInFlight = false;
         swipeCount = 0;
         engagementPhase = EngagementPlanner.Phase.LIKE;
-        engagementInFlight = false;
         engagementBusy = false;
         lastEngagedOrdinal = -1;
         commentSurfaceTouched = false;
