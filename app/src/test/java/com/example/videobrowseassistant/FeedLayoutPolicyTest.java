@@ -58,6 +58,27 @@ public class FeedLayoutPolicyTest {
     }
 
     @Test
+    public void xhsRecognizesStaggeredColumnsAndKeepsWideHeaderOutOfTheClickTargets() {
+        List<FeedLayoutPolicy.Card> cards = Arrays.asList(
+                card(0, 20, 50, 1060, 400, "首页横向内容"),
+                card(1, 24, 430, 520, 1660, "左侧长帖"),
+                card(2, 556, 950, 1056, 1330, "右侧短帖"));
+        FeedLayoutPolicy.Decision ordinary = FeedLayoutPolicy.classify(
+                WIDTH, HEIGHT, cards, Collections.emptySet());
+        assertEquals(FeedLayoutPolicy.Kind.UNKNOWN, ordinary.kind);
+
+        FeedLayoutPolicy.Decision xhs = FeedLayoutPolicy.classify(Platform.REDNOTE.packageName,
+                WIDTH, HEIGHT, cards, Collections.emptySet());
+        assertEquals(FeedLayoutPolicy.Kind.CARD_GRID, xhs.kind);
+        assertTrue(xhs.xhsColumnGrid);
+        assertEquals(1, xhs.openSourceIndex);
+
+        FeedLayoutPolicy.Decision exhausted = FeedLayoutPolicy.classify(Platform.REDNOTE.packageName,
+                WIDTH, HEIGHT, cards, new LinkedHashSet<>(Arrays.asList("t:左侧长帖", "t:右侧短帖")));
+        assertEquals(-1, exhausted.openSourceIndex);
+    }
+
+    @Test
     public void singleColumnShortCardsAreAGridAndPositionKeysStayStable() {
         FeedLayoutPolicy.Card upper = card(0, 40, 200, 1040, 700, "");
         FeedLayoutPolicy.Card lower = card(1, 40, 740, 1040, 1240, "");

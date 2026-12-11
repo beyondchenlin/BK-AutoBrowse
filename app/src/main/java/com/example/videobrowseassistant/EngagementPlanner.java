@@ -159,15 +159,14 @@ final class EngagementPlanner {
                         phase = Phase.COMMENT_DISMISS;
                         continue;
                     }
-                    if (snap.hasEditableInput || snap.hasCommentSend) {
+                    if (snap.hasEditableInput) {
                         phase = Phase.COMMENT_FILL;
                         continue;
                     }
                     if (snap.hasCommentOpen) {
                         return Step.CLICK_COMMENT_OPEN;
                     }
-                    phase = Phase.COMMENT_DISMISS;
-                    continue;
+                    return Step.SKIP_COMMENT_MISSING;
 
                 case COMMENT_FILL:
                     if (!snap.commentEnabled || !snap.draftReady) {
@@ -180,11 +179,7 @@ final class EngagementPlanner {
                     if (CommentPanelPolicy.shouldRetryFill(false, snap.fillAttempts)) {
                         return Step.RETRY_COMMENT_FILL;
                     }
-                    if (snap.hasCommentSend) {
-                        return Step.CLICK_COMMENT_SEND;
-                    }
-                    phase = Phase.COMMENT_DISMISS;
-                    continue;
+                    return Step.SKIP_COMMENT_MISSING;
 
                 case COMMENT_SEND:
                     if (!snap.commentEnabled || !EngagementPolicy.allowsAutomatedAction(
@@ -196,8 +191,7 @@ final class EngagementPlanner {
                     if (snap.hasCommentSend) {
                         return Step.CLICK_COMMENT_SEND;
                     }
-                    phase = Phase.COMMENT_DISMISS;
-                    continue;
+                    return Step.SKIP_COMMENT_MISSING;
 
                 case COMMENT_DISMISS:
                     if (CommentPanelPolicy.shouldTapDismiss(snap.folderPickerVisible,
@@ -211,6 +205,27 @@ final class EngagementPlanner {
                 default:
                     return Step.PROCEED_SWIPE;
             }
+        }
+    }
+
+    static Phase advanceAfterUnperformedStep(Step step) {
+        switch (step) {
+            case CLICK_LIKE:
+            case SKIP_LIKE_ALREADY:
+            case SKIP_LIKE_MISSING:
+                return Phase.FAVORITE;
+            case CLICK_FAVORITE:
+            case SKIP_FAVORITE_ALREADY:
+            case SKIP_FAVORITE_MISSING:
+                return Phase.COMMENT_OPEN;
+            case SKIP_FAVORITE_FOLDER_AMBIGUOUS:
+            case CLICK_COMMENT_OPEN:
+            case FILL_COMMENT:
+            case CLICK_COMMENT_SEND:
+            case SKIP_COMMENT_MISSING:
+                return Phase.COMMENT_DISMISS;
+            default:
+                return Phase.DONE;
         }
     }
 

@@ -98,6 +98,15 @@ public class EngagementPlannerTest {
     }
 
     @Test
+    public void sendControlAloneCannotStartAComment() {
+        EngagementPlanner.Step step = EngagementPlanner.decide(snap(
+                true, false, DOUYIN, false, false, true, none(), none(),
+                false, true, false, false, true, EngagementPlanner.Phase.LIKE));
+        assertEquals(EngagementPlanner.Step.SKIP_COMMENT_MISSING, step);
+        assertEquals(EngagementPlanner.Phase.COMMENT_DISMISS, EngagementPlanner.advanceAfterUnperformedStep(step));
+    }
+
+    @Test
     public void nonFirstPhasePackageDoesNotClickLike() {
         EngagementPlanner.Step step = EngagementPlanner.decide(snap(
                 true, false, WECHAT, true, true, true,

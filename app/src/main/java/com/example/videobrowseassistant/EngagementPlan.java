@@ -72,9 +72,11 @@ final class EngagementPlan {
         return Math.max(0, size * Math.max(0, quota));
     }
 
-    /** floor(total * 10%). */
+    /** At least one when a single action fits within 20 percent of the planned batch. */
     static int likeFavoriteMinimum(int totalVideos) {
-        return Math.max(0, totalVideos) * LIKE_FAVORITE_MIN_PERCENT / 100;
+        int total = Math.max(0, totalVideos);
+        int minimum = total * LIKE_FAVORITE_MIN_PERCENT / 100;
+        return total * LIKE_FAVORITE_MAX_PERCENT >= 100 ? Math.max(1, minimum) : minimum;
     }
 
     /** ceil(total * 20%), never above total. */

@@ -64,12 +64,23 @@ public class EngagementPlanTest {
 
     @Test
     public void ratioBoundsUseIntegerFloorAndCeil() {
-        assertEquals(0, EngagementPlan.likeFavoriteMinimum(9));
+        assertEquals(0, EngagementPlan.likeFavoriteMinimum(4));
+        assertEquals(1, EngagementPlan.likeFavoriteMinimum(9));
         assertEquals(2, EngagementPlan.likeFavoriteMaximum(9));
         assertEquals(10, EngagementPlan.likeFavoriteMinimum(100));
         assertEquals(20, EngagementPlan.likeFavoriteMaximum(100));
         assertEquals(1, EngagementPlan.likeFavoriteMinimum(10));
         assertEquals(2, EngagementPlan.likeFavoriteMaximum(10));
+    }
+
+    @Test
+    public void defaultFiveVideosAlwaysScheduleOneLikeAndOneFavorite() {
+        for (long seed = 0; seed < 100; seed++) {
+            EngagementPlan.Plan plan = EngagementPlan.generate(5, new Random(seed));
+            assertEquals(1, plan.likeTarget);
+            assertEquals(1, plan.favoriteTarget);
+            assertTrue(plan.commentTarget >= 1 && plan.commentTarget <= 2);
+        }
     }
 
     @Test

@@ -76,12 +76,18 @@ final class FeedLayoutPolicy {
         final int openSourceIndex;
         final String openKey;
         final String reason;
+        final boolean xhsColumnGrid;
 
         Decision(Kind kind, int openSourceIndex, String openKey, String reason) {
+            this(kind, openSourceIndex, openKey, reason, false);
+        }
+
+        Decision(Kind kind, int openSourceIndex, String openKey, String reason, boolean xhsColumnGrid) {
             this.kind = kind == null ? Kind.UNKNOWN : kind;
             this.openSourceIndex = openSourceIndex;
             this.openKey = openKey == null ? "" : openKey;
             this.reason = reason == null ? "" : reason;
+            this.xhsColumnGrid = xhsColumnGrid;
         }
 
         static Decision unknown(String reason) {
@@ -93,6 +99,11 @@ final class FeedLayoutPolicy {
     }
 
     static Decision classify(int screenWidth, int screenHeight, List<Card> cards,
+                             Set<String> openedKeys) {
+        return classify("", screenWidth, screenHeight, cards, openedKeys);
+    }
+
+    static Decision classify(String packageName, int screenWidth, int screenHeight, List<Card> cards,
                              Set<String> openedKeys) {
         if (screenWidth < 200 || screenHeight < 400) {
             return Decision.unknown("screen too small");
@@ -107,7 +118,11 @@ final class FeedLayoutPolicy {
                         "one card covers the screen");
             }
         }
-        if (!isCardGrid(content, screenWidth, screenHeight)) {
+        boolean xhsColumnGrid = Platform.REDNOTE.packageName.equals(packageName)
+                && isXhsColumnGrid(content, screenWidth);
+        if (xhsColumnGrid) {
+            content.removeIf(card -> !isColumnCard(card.bounds, screenWidth));
+        } else if (!isCardGrid(content, screenWidth, screenHeight)) {
             return Decision.unknown("cards are not a side-by-side or stacked grid");
         }
         Set<String> opened = openedKeys == null ? Collections.<String>emptySet() : openedKeys;
@@ -122,10 +137,10 @@ final class FeedLayoutPolicy {
         for (Card card : ordered) {
             String key = cardKey(card, screenWidth, screenHeight);
             if (!opened.contains(key)) {
-                return new Decision(Kind.CARD_GRID, card.sourceIndex, key, "open next grid card");
+                return new Decision(Kind.CARD_GRID, card.sourceIndex, key, "open next grid card", xhsColumnGrid);
             }
         }
-        return new Decision(Kind.CARD_GRID, -1, "", "grid has no unopened card");
+        return new Decision(Kind.CARD_GRID, -1, "", "grid has no unopened card", xhsColumnGrid);
     }
 
     /**
@@ -256,6 +271,30 @@ final class FeedLayoutPolicy {
             }
         }
         return false;
+    }
+
+    private static boolean isXhsColumnGrid(List<Card> cards, int screenWidth) {
+        int midpoint = screenWidth / 2;
+        for (Card left : cards) {
+            if (!isColumnCard(left.bounds, screenWidth) || left.bounds.centerX() >= midpoint) {
+                continue;
+            }
+            for (Card right : cards) {
+                if (!isColumnCard(right.bounds, screenWidth) || right.bounds.centerX() <= midpoint) {
+                    continue;
+                }
+                int shorter = Math.min(left.bounds.height(), right.bounds.height());
+                if (left.bounds.right <= right.bounds.left + screenWidth * 3 / 100
+                        && verticalOverlap(left.bounds, right.bounds) * 100 >= shorter * 25) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    static boolean isColumnCard(Bounds bounds, int screenWidth) {
+        return bounds.width() * 100 >= screenWidth * 32 && bounds.width() * 100 <= screenWidth * 56;
     }
 
     private static boolean sideBySide(Bounds first, Bounds second, int screenWidth, int screenHeight) {

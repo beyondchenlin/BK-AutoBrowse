@@ -1430,14 +1430,22 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 }
                 return;
             case SKIP_LIKE_ALREADY:
+                Diagnostics.info(this, "当前帖子已点赞，跳过点赞。");
+                break;
             case SKIP_FAVORITE_ALREADY:
+                Diagnostics.info(this, "当前帖子已收藏，跳过收藏。");
+                break;
             case SKIP_LIKE_MISSING:
+                Diagnostics.info(this, "计划点赞，未找到可用的点赞控件。");
+                break;
             case SKIP_FAVORITE_MISSING:
+                Diagnostics.info(this, "计划收藏，未找到可用的收藏控件。");
+                break;
             case SKIP_FAVORITE_FOLDER_AMBIGUOUS:
+                Diagnostics.info(this, "收藏夹选择不唯一，已跳过自动收藏。");
+                break;
             case SKIP_COMMENT_MISSING:
-                if (step == EngagementPlanner.Step.SKIP_FAVORITE_FOLDER_AMBIGUOUS) {
-                    Diagnostics.info(this, "收藏夹选择不唯一，已跳过自动收藏。");
-                }
+                Diagnostics.info(this, "计划评论，评论入口、输入框或发送控件未就绪。");
                 break;
             case BLOCKED:
             case PROCEED_SWIPE:
@@ -1454,12 +1462,12 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             scheduleEngagementStep(ENGAGEMENT_STEP_DELAY_MS);
             return;
         }
-        if (step == EngagementPlanner.Step.SKIP_FAVORITE_FOLDER_AMBIGUOUS) {
-            // Close the ambiguous folder sheet before any comment / swipe.
-            engagementPhase = EngagementPlanner.Phase.COMMENT_DISMISS;
-        } else {
-            engagementPhase = EngagementPlanner.advanceAfterSkip(engagementPhase);
+        if (step == EngagementPlanner.Step.CLICK_LIKE || step == EngagementPlanner.Step.CLICK_FAVORITE
+                || step == EngagementPlanner.Step.CLICK_COMMENT_OPEN || step == EngagementPlanner.Step.FILL_COMMENT
+                || step == EngagementPlanner.Step.CLICK_COMMENT_SEND) {
+            Diagnostics.info(this, "互动控件未接受操作（" + step.name() + "），继续浏览。");
         }
+        engagementPhase = EngagementPlanner.advanceAfterUnperformedStep(step);
         scan.recycleOwned();
         if (engagementPhase == EngagementPlanner.Phase.DONE) {
             finishEngagementAndSwipe();
@@ -1839,7 +1847,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         }
         FeedLayoutActions.Snapshot snapshot = inspectFeed();
         try {
-            FeedLayoutPolicy.Decision decision = FeedLayoutPolicy.classify(
+            FeedLayoutPolicy.Decision decision = FeedLayoutPolicy.classify(runner.targetPackage(),
                     snapshot.screenWidth, snapshot.screenHeight, snapshot.cards, openedListCardKeys);
             ListSwipeGatePolicy.Action gate = ListSwipeGatePolicy.choose(
                     decision.kind, decision.openSourceIndex, listScrollsWithoutCard);
@@ -1847,7 +1855,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 return false;
             }
             if (gate == ListSwipeGatePolicy.Action.OPEN_CARD) {
-                if (!FeedLayoutActions.clickCard(snapshot, decision.openSourceIndex)) {
+                if (!FeedLayoutActions.clickCard(snapshot, decision.openSourceIndex)
+                        && (!decision.xhsColumnGrid || !tapXhsColumnCard(snapshot, decision.openSourceIndex))) {
                     Diagnostics.info(this, "列表卡片点击未被接受，继续原来的上滑，避免卡住无法切平台。");
                     return ListSwipeGatePolicy.blocksSwipeAfterFailedOpen();
                 }
@@ -1857,7 +1866,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 listEntryInFlight = true;
                 listScrollsWithoutCard = 0;
                 handler.postDelayed(confirmListEntryRunnable, 800L);
-                Diagnostics.info(this, "列表页点进一条视频，停留仍用现有 10–30 秒计时。");
+                Diagnostics.info(this, "已请求打开列表卡片，等待确认详情页。");
                 return true;
             }
             // SCROLL_FOR_MORE: only block the feed swipe when the scroll gesture starts.
@@ -1870,6 +1879,28 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         } finally {
             snapshot.recycle();
         }
+    }
+
+    private boolean tapXhsColumnCard(FeedLayoutActions.Snapshot snapshot, int sourceIndex) {
+        FeedLayoutPolicy.Bounds card = FeedLayoutActions.cardBounds(snapshot, sourceIndex);
+        if (card == null || !canAct() || !isTargetWindowActive()) {
+            return false;
+        }
+        Rect window = swipeBounds();
+        if (window == null || !window.contains(card.centerX(), card.centerY())
+                || (card.centerY() - window.top) * 100 >= window.height() * 82) {
+            return false;
+        }
+        Path path = new Path();
+        path.moveTo(card.centerX(), card.centerY());
+        GestureDescription tap = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0L, 70L))
+                .build();
+        boolean submitted = dispatchGesture(tap, null, handler);
+        if (submitted) {
+            Diagnostics.info(this, "已轻点确认的小红书双列帖子卡片，等待详情页。");
+        }
+        return submitted;
     }
 
     private void confirmListEntry() {
@@ -1887,11 +1918,14 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         }
         FeedLayoutActions.Snapshot snapshot = inspectFeed();
         try {
-            FeedLayoutPolicy.Decision decision = FeedLayoutPolicy.classify(
+            FeedLayoutPolicy.Decision decision = FeedLayoutPolicy.classify(runner.targetPackage(),
                     snapshot.screenWidth, snapshot.screenHeight, snapshot.cards, openedListCardKeys);
-            if (decision.kind == FeedLayoutPolicy.Kind.CARD_GRID) {
+            boolean unconfirmedXhsDetail = Platform.REDNOTE.packageName.equals(runner.targetPackage())
+                    && decision.kind == FeedLayoutPolicy.Kind.UNKNOWN
+                    && snapshot.labeledBack == null && snapshot.topLeft == null;
+            if (decision.kind == FeedLayoutPolicy.Kind.CARD_GRID || unconfirmedXhsDetail) {
                 skipListProbeForCurrentVideo = true;
-                Diagnostics.info(this, "点进卡片后仍是列表，下一次按普通上滑处理。");
+                Diagnostics.info(this, "未确认进入详情页，下一次按普通上滑处理。");
                 if (!swipeScheduled) {
                     scheduleNext();
                 }
@@ -1899,6 +1933,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             }
             watchingListDetail = true;
             listReturnAttempts = 0;
+            Diagnostics.info(this, "已确认进入列表详情页，按当前浏览节奏停留。");
             scheduleNext();
         } finally {
             snapshot.recycle();
@@ -1914,7 +1949,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         }
         FeedLayoutActions.Snapshot snapshot = inspectFeed();
         try {
-            FeedLayoutPolicy.Decision layout = FeedLayoutPolicy.classify(
+            FeedLayoutPolicy.Decision layout = FeedLayoutPolicy.classify(runner.targetPackage(),
                     snapshot.screenWidth, snapshot.screenHeight, snapshot.cards, openedListCardKeys);
             boolean stillGrid = layout.kind == FeedLayoutPolicy.Kind.CARD_GRID;
             boolean fullscreen = layout.kind == FeedLayoutPolicy.Kind.FULLSCREEN_PLAYER;
@@ -1978,7 +2013,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         FeedLayoutActions.Snapshot snapshot = inspectFeed();
         boolean backOnGrid = false;
         try {
-            FeedLayoutPolicy.Decision layout = FeedLayoutPolicy.classify(
+            FeedLayoutPolicy.Decision layout = FeedLayoutPolicy.classify(runner.targetPackage(),
                     snapshot.screenWidth, snapshot.screenHeight, snapshot.cards, openedListCardKeys);
             backOnGrid = layout.kind == FeedLayoutPolicy.Kind.CARD_GRID;
         } finally {

@@ -100,7 +100,13 @@ final class FeedLayoutActions {
                         && !ListDetailNavigationPolicy.isBackLabel(label)) {
                     topLeft = AccessibilityNodeInfo.obtain(node);
                 }
-                if (node.isClickable() && box.valid()) {
+                boolean actionClick = node.isClickable()
+                        || node.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+                CharSequence className = node.getClassName();
+                boolean xhsImageCard = Platform.REDNOTE.packageName.equals(expectedPackage)
+                        && className != null && "android.widget.ImageView".contentEquals(className)
+                        && !label.isEmpty() && FeedLayoutPolicy.isColumnCard(box, screen.width());
+                if (node.isEnabled() && (actionClick || xhsImageCard) && box.valid()) {
                     int index = nodes.size();
                     nodes.add(AccessibilityNodeInfo.obtain(node));
                     cards.add(new FeedLayoutPolicy.Card(index, box, label));
@@ -132,6 +138,11 @@ final class FeedLayoutActions {
             return false;
         }
         return EngagementActions.click(snapshot.nodes.get(sourceIndex));
+    }
+
+    static FeedLayoutPolicy.Bounds cardBounds(Snapshot snapshot, int sourceIndex) {
+        return sourceIndex >= 0 && sourceIndex < snapshot.cards.size()
+                ? snapshot.cards.get(sourceIndex).bounds : null;
     }
 
     static boolean clickBackControl(Snapshot snapshot, ListDetailNavigationPolicy.Action action) {
