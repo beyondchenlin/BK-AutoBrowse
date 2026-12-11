@@ -113,6 +113,34 @@ public class PlatformEntryTest {
     }
 
     @Test
+    public void kuaishouWaitsForUnreadableWindowAndResumesFromThreeOfFifteen() {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        try {
+            String target = Platform.KUAISHOU.packageName;
+            startSession(service, target, 15, 3);
+            SharedPreferences preferences = service.getSharedPreferences(SessionKeys.PREFS, Context.MODE_PRIVATE);
+            preferences.edit().putString(EngagementPlan.KEY_LIKE_ORDINALS, "3").apply();
+            service.foreground = target;
+            notifyWindowChange(service, target);
+            Shadows.shadowOf(service).setCanDispatchGestures(true);
+
+            service.foreground = null;
+            ReflectionHelpers.callInstanceMethod(service, "runEngagementStep");
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+            assertTrue(Diagnostics.all(service).contains("前台窗口暂不可读取，保留进度并重试"));
+            assertEquals(0, Shadows.shadowOf(service).getGesturesDispatched().size());
+
+            service.foreground = target;
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(35));
+            assertTrue(Diagnostics.all(service).contains("已重新确认，保留已刷 3/15"));
+            assertEquals(1, Shadows.shadowOf(service).getGesturesDispatched().size());
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
     public void persistentForegroundChangePausesWithoutDispatchingASwipe() {
         ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
         WindowService service = controller.get();
@@ -222,12 +250,18 @@ public class PlatformEntryTest {
     }
 
     private void startSession(WindowService service, String target) {
+        startSession(service, target, 2, 0);
+    }
+
+    private void startSession(WindowService service, String target, int quota, int completed) {
         Shadows.shadowOf(service.getSystemService(PowerManager.class)).setIsInteractive(true);
         Shadows.shadowOf(service.getSystemService(KeyguardManager.class)).setKeyguardLocked(false);
         service.onServiceConnected();
         SharedPreferences preferences = service.getSharedPreferences(SessionKeys.PREFS, Context.MODE_PRIVATE);
-        SessionStore.start(preferences, List.of(target), 2, System.currentTimeMillis(),
+        SessionStore.start(preferences, List.of(target), quota, System.currentTimeMillis(),
                 ContentTargeting.Config.disabled(), "");
+        preferences.edit().putInt(SessionKeys.ACTIVE_TASK_VIDEO_COUNT, completed)
+                .putInt(EngagementPlan.KEY_COMPLETED_VIDEOS, completed).apply();
         service.onSessionCommand(SessionCommands.Command.SESSION_STARTED);
     }
 

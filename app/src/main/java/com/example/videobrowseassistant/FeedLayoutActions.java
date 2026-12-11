@@ -54,7 +54,7 @@ final class FeedLayoutActions {
     private FeedLayoutActions() {
     }
 
-    static Snapshot collect(AccessibilityNodeInfo root, String expectedPackage) {
+    static Snapshot collect(AccessibilityNodeInfo root, String expectedPackage, AccessibilityReadBudget budget) {
         if (root == null || expectedPackage == null || expectedPackage.isEmpty()) {
             return Snapshot.empty();
         }
@@ -74,7 +74,7 @@ final class FeedLayoutActions {
         depths.add(0);
         int visited = 0;
         Rect bounds = new Rect();
-        while (!pending.isEmpty() && visited < MAX_NODES) {
+        while (!pending.isEmpty() && visited < MAX_NODES && budget.hasTime()) {
             AccessibilityNodeInfo node = pending.removeFirst();
             int depth = depths.removeFirst();
             visited++;
@@ -115,7 +115,8 @@ final class FeedLayoutActions {
                     continue;
                 }
                 int children = Math.min(node.getChildCount(), PageStructure.MAX_CHILDREN);
-                for (int index = 0; index < children && visited + pending.size() < MAX_NODES; index++) {
+                for (int index = 0;
+                     index < children && visited + pending.size() < MAX_NODES && budget.hasTime(); index++) {
                     AccessibilityNodeInfo child = node.getChild(index);
                     if (child != null) {
                         pending.addLast(child);
@@ -129,8 +130,13 @@ final class FeedLayoutActions {
         while (!pending.isEmpty()) {
             ContentScanner.recycle(pending.removeFirst());
         }
-        return new Snapshot(screen.width(), screen.height(), cards, nodes,
+        Snapshot snapshot = new Snapshot(screen.width(), screen.height(), cards, nodes,
                 labeledBack, topLeft, commentSheetOpen);
+        if (budget.hasTime()) {
+            return snapshot;
+        }
+        snapshot.recycle();
+        return Snapshot.empty();
     }
 
     static boolean clickCard(Snapshot snapshot, int sourceIndex) {

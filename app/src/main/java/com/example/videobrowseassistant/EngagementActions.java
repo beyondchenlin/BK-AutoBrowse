@@ -47,7 +47,7 @@ final class EngagementActions {
     private EngagementActions() {
     }
 
-    static Scan scan(AccessibilityNodeInfo root, String expectedPackage) {
+    static Scan scan(AccessibilityNodeInfo root, String expectedPackage, AccessibilityReadBudget budget) {
         Scan scan = new Scan();
         if (root == null || expectedPackage == null || expectedPackage.isEmpty()) {
             return scan;
@@ -61,7 +61,7 @@ final class EngagementActions {
         // Root is owned by the caller; children we obtain must be recycled or kept in Scan.
         pending.add(AccessibilityNodeInfo.obtain(root));
         int visited = 0;
-        while (!pending.isEmpty() && visited < PageStructure.MAX_NODES) {
+        while (!pending.isEmpty() && visited < PageStructure.MAX_NODES && budget.hasTime()) {
             AccessibilityNodeInfo node = pending.removeFirst();
             visited++;
             boolean keep = false;
@@ -88,7 +88,8 @@ final class EngagementActions {
                         screenWidth, screenHeight, labelText)) {
                     int chromeChildren = Math.min(node.getChildCount(), PageStructure.MAX_CHILDREN);
                     for (int index = 0;
-                         index < chromeChildren && visited + pending.size() < PageStructure.MAX_NODES; index++) {
+                         index < chromeChildren && visited + pending.size() < PageStructure.MAX_NODES
+                                 && budget.hasTime(); index++) {
                         AccessibilityNodeInfo child = node.getChild(index);
                         if (child != null) {
                             pending.addLast(child);
@@ -112,7 +113,7 @@ final class EngagementActions {
                     scan.likeMatches++;
                     if (scan.likeMatches == 1) {
                         scan.like = control;
-                        AccessibilityNodeInfo clickable = clickableAncestor(node);
+                        AccessibilityNodeInfo clickable = clickableAncestor(node, budget);
                         if (clickable != null) {
                             scan.likeNode = clickable;
                             keep = clickable == node;
@@ -127,7 +128,7 @@ final class EngagementActions {
                     scan.favoriteMatches++;
                     if (scan.favoriteMatches == 1) {
                         scan.favorite = control;
-                        AccessibilityNodeInfo clickable = clickableAncestor(node);
+                        AccessibilityNodeInfo clickable = clickableAncestor(node, budget);
                         if (clickable != null) {
                             scan.favoriteNode = clickable;
                             keep = clickable == node;
@@ -140,7 +141,7 @@ final class EngagementActions {
                     }
                 } else if (control.kind == EngagementLabels.Kind.COMMENT_OPEN) {
                     if (!scan.hasCommentOpen) {
-                        AccessibilityNodeInfo clickable = clickableAncestor(node);
+                        AccessibilityNodeInfo clickable = clickableAncestor(node, budget);
                         if (clickable != null) {
                             scan.commentOpenNode = clickable;
                             scan.hasCommentOpen = true;
@@ -149,7 +150,7 @@ final class EngagementActions {
                     }
                 } else if (control.kind == EngagementLabels.Kind.COMMENT_SEND) {
                     if (!scan.hasCommentSend) {
-                        AccessibilityNodeInfo clickable = clickableAncestor(node);
+                        AccessibilityNodeInfo clickable = clickableAncestor(node, budget);
                         if (clickable != null) {
                             scan.commentSendNode = clickable;
                             scan.hasCommentSend = true;
@@ -159,7 +160,9 @@ final class EngagementActions {
                 }
 
                 int children = Math.min(node.getChildCount(), PageStructure.MAX_CHILDREN);
-                for (int index = 0; index < children && visited + pending.size() < PageStructure.MAX_NODES; index++) {
+                for (int index = 0;
+                     index < children && visited + pending.size() < PageStructure.MAX_NODES
+                             && budget.hasTime(); index++) {
                     AccessibilityNodeInfo child = node.getChild(index);
                     if (child != null) {
                         pending.addLast(child);
@@ -206,9 +209,9 @@ final class EngagementActions {
         return description;
     }
 
-    private static AccessibilityNodeInfo clickableAncestor(AccessibilityNodeInfo node) {
+    private static AccessibilityNodeInfo clickableAncestor(AccessibilityNodeInfo node, AccessibilityReadBudget budget) {
         AccessibilityNodeInfo current = AccessibilityNodeInfo.obtain(node);
-        for (int depth = 0; depth < 5 && current != null; depth++) {
+        for (int depth = 0; depth < 5 && current != null && budget.hasTime(); depth++) {
             if (current.isClickable() || current.isCheckable()) {
                 return current;
             }

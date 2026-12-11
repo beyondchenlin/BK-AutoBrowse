@@ -51,6 +51,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         implements SessionCommands.Handler, CommentWorkflow.Listener {
     private static final long APP_SWITCH_TIMEOUT_MS = 15L * 1000L;
     private static final long TARGET_DEPARTURE_CHECK_MS = 750L;
+    private static final int MAX_UNREADABLE_WINDOW_CHECKS = 8;
     private static final long CONTENT_ANALYSIS_DELAY_MS = 750L;
     private static final long NO_PROGRESS_TIMEOUT_MS = SessionKeys.NO_PROGRESS_TIMEOUT_MS;
     private static final int MAX_CONSECUTIVE_GESTURE_FAILURES =
@@ -71,6 +72,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private int appliedEventTypes = -1;
     private boolean targetInForeground;
     private String pendingTargetDeparture = "";
+    private int unreadableWindowChecks;
     private boolean swipeScheduled;
     private boolean contentAnalysisScheduled;
     private boolean gestureInFlight;
@@ -551,19 +553,31 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
     private void cancelTargetDepartureCheck() {
         pendingTargetDeparture = "";
+        unreadableWindowChecks = 0;
         handler.removeCallbacks(targetDepartureCheck);
     }
 
     private void confirmTargetDeparture() {
         String reason = pendingTargetDeparture;
-        pendingTargetDeparture = "";
         if (reason.isEmpty() || !targetInForeground || !canContinueSession()) {
+            cancelTargetDepartureCheck();
             return;
         }
-        if (!isTargetApplicationWindowPresent()) {
-            onTargetLeft(reason);
+        String activePackage = activeWindowPackage();
+        if (!runner.targetPackage().equals(activePackage) && !hasTargetWindowBehindActive()) {
+            if (activePackage.isEmpty() && ++unreadableWindowChecks < MAX_UNREADABLE_WINDOW_CHECKS) {
+                if (unreadableWindowChecks == 1) {
+                    Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
+                            + " 前台窗口暂不可读取，保留进度并重试。");
+                }
+                handler.postDelayed(targetDepartureCheck, TARGET_DEPARTURE_CHECK_MS);
+                return;
+            }
+            cancelTargetDepartureCheck();
+            onTargetLeft(reason, activePackage);
             return;
         }
+        cancelTargetDepartureCheck();
         Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
                 + " 窗口短暂不可见，已重新确认，保留已刷 "
                 + runner.activeVideos() + "/" + runner.quota() + "。");
@@ -584,8 +598,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         }
     }
 
-    private void onTargetLeft(String reason) {
-        if (listBackMayExit && preferences != null && !InteractionSession.isPaused(preferences)) {
+    private void onTargetLeft(String reason, String activePackage) {
+        if (listBackMayExit && !activePackage.isEmpty() && !InteractionSession.isPaused(preferences)) {
             listBackMayExit = false;
             recoverAccidentalListExit();
             return;
@@ -621,7 +635,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (leftTarget) {
             notifications.publish(preferences, progressMessage(R.string.phase_waiting_return));
             Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
-                    + " 确认离开前台，已刷 " + runner.activeVideos() + "/" + runner.quota()
+                    + (activePackage.isEmpty() ? " 前台窗口仍无法读取，已刷 " : " 确认离开前台，已刷 ")
+                    + runner.activeVideos() + "/" + runner.quota()
                     + "，任务等待返回（" + reason + "）。");
         }
     }
@@ -778,10 +793,17 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     private boolean isTargetWindowActive() {
+        return runner != null && runner.targetPackage().equals(activeWindowPackage());
+    }
+
+    private String activeWindowPackage() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        boolean active = runner != null && CommentWorkflow.isPackageRoot(root, runner.targetPackage());
-        ContentScanner.recycle(root);
-        return active;
+        try {
+            CharSequence name = root == null ? null : root.getPackageName();
+            return name == null ? "" : name.toString();
+        } finally {
+            ContentScanner.recycle(root);
+        }
     }
 
     /**
@@ -791,15 +813,13 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
      * window is gone (the user really left, or another app is in front).
      */
     private boolean isTargetApplicationWindowPresent() {
-        if (runner == null) {
-            return false;
-        }
-        boolean activeRootIsTarget = isTargetWindowActive();
-        if (activeRootIsTarget) {
-            return true;
-        }
+        return runner != null && (isTargetWindowActive() || hasTargetWindowBehindActive());
+    }
+
+    private boolean hasTargetWindowBehindActive() {
+        AccessibilityReadBudget budget = new AccessibilityReadBudget();
         List<AccessibilityWindowInfo> windows = interactiveWindows();
-        List<TargetWindowPresence.WindowDescriptor> descriptors = describeWindows(windows);
+        List<TargetWindowPresence.WindowDescriptor> descriptors = describeWindows(windows, budget);
         return TargetWindowPresence.isTargetPresent(
                 runner.targetPackage(), false, !descriptors.isEmpty(), descriptors);
     }
@@ -814,10 +834,13 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     private static List<TargetWindowPresence.WindowDescriptor> describeWindows(
-            List<AccessibilityWindowInfo> windows) {
+            List<AccessibilityWindowInfo> windows, AccessibilityReadBudget budget) {
         List<TargetWindowPresence.WindowDescriptor> descriptors = new ArrayList<>();
         Rect bounds = new Rect();
         for (AccessibilityWindowInfo window : windows) {
+            if (!budget.hasTime()) {
+                break;
+            }
             if (window == null) {
                 descriptors.add(null);
                 continue;
@@ -842,10 +865,11 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return null;
         }
         String targetPackage = runner.targetPackage();
+        AccessibilityReadBudget budget = new AccessibilityReadBudget();
         List<AccessibilityWindowInfo> windows = interactiveWindows();
         int index = TargetWindowPresence.indexOfLargestTargetApplicationWindow(
-                targetPackage, describeWindows(windows));
-        if (index >= 0) {
+                targetPackage, describeWindows(windows, budget));
+        if (index >= 0 && budget.hasTime()) {
             AccessibilityWindowInfo window = windows.get(index);
             AccessibilityNodeInfo root = window == null ? null : window.getRoot();
             if (CommentWorkflow.isPackageRoot(root, targetPackage)) {
@@ -853,23 +877,29 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             }
             ContentScanner.recycle(root);
         }
-        return obtainTargetApplicationRoot();
+        return obtainActiveTargetApplicationRoot(targetPackage);
     }
 
     private AccessibilityNodeInfo obtainTargetApplicationRoot() {
-        if (runner == null) {
+        return obtainTargetApplicationRoot(new AccessibilityReadBudget());
+    }
+
+    private AccessibilityNodeInfo obtainTargetApplicationRoot(AccessibilityReadBudget budget) {
+        if (runner == null || !budget.hasTime()) {
             return null;
         }
         String targetPackage = runner.targetPackage();
-        AccessibilityNodeInfo active = getRootInActiveWindow();
-        if (CommentWorkflow.isPackageRoot(active, targetPackage)) {
+        AccessibilityNodeInfo active = obtainActiveTargetApplicationRoot(targetPackage);
+        if (active != null) {
             return active;
         }
-        ContentScanner.recycle(active);
+        if (!budget.hasTime()) {
+            return null;
+        }
         List<AccessibilityWindowInfo> windows = interactiveWindows();
         int index = TargetWindowPresence.indexOfLargestTargetApplicationWindow(
-                targetPackage, describeWindows(windows));
-        if (index < 0) {
+                targetPackage, describeWindows(windows, budget));
+        if (index < 0 || !budget.hasTime()) {
             return null;
         }
         AccessibilityWindowInfo window = windows.get(index);
@@ -879,6 +909,15 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return null;
         }
         return root;
+    }
+
+    private AccessibilityNodeInfo obtainActiveTargetApplicationRoot(String targetPackage) {
+        AccessibilityNodeInfo active = getRootInActiveWindow();
+        if (CommentWorkflow.isPackageRoot(active, targetPackage)) {
+            return active;
+        }
+        ContentScanner.recycle(active);
+        return null;
     }
 
     /**
@@ -1229,15 +1268,19 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
      * open a list card, scroll the list, press Back, or cancel the pending feed swipe.
      */
     private boolean dismissPublishSheetBeforeListPath() {
-        if (runner == null) {
+        if (runner == null || !Platform.REDNOTE.packageName.equals(runner.targetPackage())) {
             return false;
         }
-        AccessibilityNodeInfo root = obtainTargetApplicationRoot();
+        AccessibilityReadBudget budget = new AccessibilityReadBudget();
+        AccessibilityNodeInfo root = obtainTargetApplicationRoot(budget);
         if (root == null) {
             return false;
         }
         try {
-            boolean sheet = PlatformPopupActions.detectPublishSheet(root, runner.targetPackage());
+            boolean sheet = PlatformPopupActions.detectPublishSheet(root, runner.targetPackage(), budget);
+            if (!budget.hasTime()) {
+                return true;
+            }
             if (PublishSheetListPathPolicy.beforeListCardPath(sheet)
                     != PublishSheetListPathPolicy.ListPathAction.DISMISS_PUBLISH_SHEET_ONLY) {
                 return false;
@@ -1245,7 +1288,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             if (PublishSheetListPathPolicy.mayClickCancel(
                     true, platformPopupDismissAttempts)) {
                 PlatformPopupActions.Result result =
-                        PlatformPopupActions.dismissIfPresent(root, runner.targetPackage());
+                        PlatformPopupActions.dismissIfPresent(root, runner.targetPackage(), budget);
                 if (result.clicked) {
                     platformPopupDismissAttempts++;
                     Diagnostics.info(this, "小红书发布面板在，列表路径只点「" + result.label
@@ -1271,10 +1314,14 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         android.util.DisplayMetrics metrics = getResources().getDisplayMetrics();
         int screenWidth = metrics.widthPixels;
         int screenHeight = metrics.heightPixels;
+        AccessibilityReadBudget budget = new AccessibilityReadBudget();
         List<AccessibilityWindowInfo> windows = interactiveWindows();
         Rect windowBounds = new Rect();
         LinkedHashSet<Integer> scannedTargetWindows = new LinkedHashSet<>();
         for (AccessibilityWindowInfo window : windows) {
+            if (!budget.hasTime()) {
+                break;
+            }
             if (window == null) {
                 continue;
             }
@@ -1297,7 +1344,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                     scannedTargetWindows.add(root.getWindowId());
                 }
                 PlatformPopupActions.Result result =
-                        PlatformPopupActions.dismissIfPresent(root, expected);
+                        PlatformPopupActions.dismissIfPresent(root, expected, budget);
                 if (result.clicked) {
                     Diagnostics.info(this, "已点击平台弹窗关闭按钮「" + result.label + "」，随后继续上滑。");
                     return true;
@@ -1306,7 +1353,11 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 ContentScanner.recycle(root);
             }
         }
-        AccessibilityNodeInfo root = obtainTargetApplicationRoot();
+        if (!budget.hasTime()) {
+            Diagnostics.info(this, "弹窗检查超时，交回当前上滑流程。");
+            return false;
+        }
+        AccessibilityNodeInfo root = obtainTargetApplicationRoot(budget);
         if (root == null) {
             return false;
         }
@@ -1315,7 +1366,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 return false;
             }
             PlatformPopupActions.Result result =
-                    PlatformPopupActions.dismissIfPresent(root, targetPackage);
+                    PlatformPopupActions.dismissIfPresent(root, targetPackage, budget);
             if (result.clicked) {
                 Diagnostics.info(this, "已点击平台弹窗关闭按钮「" + result.label + "」，随后继续上滑。");
             }
@@ -1333,36 +1384,52 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             finishEngagementAndSwipe();
             return;
         }
-        AccessibilityNodeInfo root = obtainTargetApplicationRoot();
+        // Read controls only for scheduled actions or to finish an interaction already in progress.
+        EngagementPlan.Plan engagementPlan = EngagementPlan.loadOrCreate(preferences);
+        int ordinal = EngagementPlan.currentVideoOrdinal(preferences);
+        int likeCount = EngagementSession.likeCount(preferences);
+        int favoriteCount = EngagementSession.favoriteCount(preferences);
+        int commentCount = EngagementSession.commentCount(preferences);
+        boolean likeDue = EngagementSession.isLikeEnabled(preferences) && likeCount < engagementPlan.likeTarget
+                && EngagementPlan.likeScheduled(engagementPlan, ordinal);
+        boolean favoriteDue = EngagementSession.isFavoriteEnabled(preferences)
+                && favoriteCount < engagementPlan.favoriteTarget
+                && EngagementPlan.favoriteScheduled(engagementPlan, ordinal);
+        boolean commentDue = EngagementSession.isCommentEnabled(preferences)
+                && commentCount < engagementPlan.commentTarget && commentCount < EngagementPlan.COMMENT_HARD_CAP
+                && EngagementPlan.commentScheduled(engagementPlan, ordinal);
+        if (engagementPhase == EngagementPlanner.Phase.LIKE && !likeDue && !favoriteDue && !commentDue) {
+            finishEngagementAndSwipe();
+            return;
+        }
+        AccessibilityReadBudget budget = new AccessibilityReadBudget();
+        AccessibilityNodeInfo root = obtainTargetApplicationRoot(budget);
         if (root == null) {
             checkPossibleTargetDeparture("互动检查时未找到目标窗口");
             return;
         }
-        EngagementActions.Scan scan = EngagementActions.scan(root, runner.targetPackage());
-        ContentScanner.recycle(root);
+        EngagementActions.Scan scan;
+        try {
+            scan = EngagementActions.scan(root, runner.targetPackage(), budget);
+        } finally {
+            ContentScanner.recycle(root);
+        }
+        if (!budget.hasTime()) {
+            scan.recycleOwned();
+            Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
+                    + " 互动控件检查超时，跳过本条互动并继续上滑流程。");
+            finishEngagementAndSwipe();
+            return;
+        }
         String draft = EngagementSession.resolveCommentDraft(preferences, System.currentTimeMillis(),
                 swipeCount);
-        // Random per-session plan: only the video ordinals drawn at session start get an action.
-        EngagementPlan.Plan engagementPlan = EngagementPlan.loadOrCreate(preferences);
-        int videoOrdinal = EngagementPlan.currentVideoOrdinal(preferences);
         EngagementPlanner.Snapshot snapshot = new EngagementPlanner.Snapshot(
                 SessionStore.isRunning(preferences),
                 InteractionSession.isPaused(preferences),
                 runner.targetPackage(),
                 getPackageName(),
-                EngagementSession.isLikeEnabled(preferences)
-                        && EngagementPlan.likeScheduled(engagementPlan, videoOrdinal)
-                        && EngagementSession.likeCount(preferences) < engagementPlan.likeTarget,
-                EngagementSession.isFavoriteEnabled(preferences)
-                        && EngagementPlan.favoriteScheduled(engagementPlan, videoOrdinal)
-                        && EngagementSession.favoriteCount(preferences) < engagementPlan.favoriteTarget,
-                EngagementSession.isCommentEnabled(preferences)
-                        && EngagementPlan.commentScheduled(engagementPlan, videoOrdinal)
-                        && EngagementSession.commentCount(preferences) < engagementPlan.commentTarget
-                        && EngagementSession.commentCount(preferences) < EngagementPlan.COMMENT_HARD_CAP,
-                EngagementSession.likeCount(preferences),
-                EngagementSession.favoriteCount(preferences),
-                EngagementSession.commentCount(preferences),
+                likeDue, favoriteDue, commentDue,
+                likeCount, favoriteCount, commentCount,
                 EngagementSession.MAX_ACTIONS_PER_SESSION,
                 scan.like,
                 scan.favorite,
@@ -2124,9 +2191,14 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (runner == null) {
             return FeedLayoutActions.Snapshot.empty();
         }
-        AccessibilityNodeInfo root = obtainTargetApplicationRoot();
+        AccessibilityReadBudget budget = new AccessibilityReadBudget();
+        AccessibilityNodeInfo root = obtainTargetApplicationRoot(budget);
         try {
-            return FeedLayoutActions.collect(root, runner.targetPackage());
+            FeedLayoutActions.Snapshot snapshot = FeedLayoutActions.collect(root, runner.targetPackage(), budget);
+            if (!budget.hasTime()) {
+                Diagnostics.info(this, "列表检查超时，跳过本次列表识别。");
+            }
+            return snapshot;
         } finally {
             ContentScanner.recycle(root);
         }
