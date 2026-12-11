@@ -88,6 +88,65 @@ public class PlatformEntryTest {
     }
 
     @Test
+    public void transientMissingWindowKeepsTheExistingSwipeWait() {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        try {
+            String target = Platform.DOUYIN.packageName;
+            startSession(service, target);
+            service.foreground = target;
+            notifyWindowChange(service, target);
+            Shadows.shadowOf(service).setCanDispatchGestures(true);
+
+            service.foreground = "com.android.systemui";
+            notifyWindowChange(service, service.foreground);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200L));
+            service.foreground = target;
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(35));
+
+            assertFalse(Diagnostics.all(service).contains("确认离开前台"));
+            assertTrue(Diagnostics.all(service).contains("窗口短暂不可见，已重新确认"));
+            assertEquals(1, Shadows.shadowOf(service).getGesturesDispatched().size());
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
+    public void persistentForegroundChangePausesWithoutDispatchingASwipe() {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        try {
+            String target = Platform.DOUYIN.packageName;
+            startSession(service, target);
+            service.foreground = target;
+            notifyWindowChange(service, target);
+            Shadows.shadowOf(service).setCanDispatchGestures(true);
+
+            service.foreground = "com.bbk.launcher2";
+            notifyWindowChange(service, service.foreground);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(35));
+
+            assertTrue(Diagnostics.all(service).contains("确认离开前台，已刷 0/2"));
+            assertTrue(Diagnostics.all(service).contains("窗口切换事件来自 com.bbk.launcher2"));
+            assertEquals(0, Shadows.shadowOf(service).getGesturesDispatched().size());
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void notifyWindowChange(WindowService service, String packageName) {
+        AccessibilityEvent event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);
+        try {
+            event.setPackageName(packageName);
+            service.onAccessibilityEvent(event);
+        } finally {
+            event.recycle();
+        }
+    }
+
+    @Test
     @SuppressWarnings("deprecation")
     public void missingRecoveryTapCallbackStillTriggersNoProgressHandling() {
         ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();

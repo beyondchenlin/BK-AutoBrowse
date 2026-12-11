@@ -50,6 +50,7 @@ import java.util.concurrent.Executors;
 public class AutoSwipeAccessibilityService extends AccessibilityService
         implements SessionCommands.Handler, CommentWorkflow.Listener {
     private static final long APP_SWITCH_TIMEOUT_MS = 15L * 1000L;
+    private static final long TARGET_DEPARTURE_CHECK_MS = 750L;
     private static final long CONTENT_ANALYSIS_DELAY_MS = 750L;
     private static final long NO_PROGRESS_TIMEOUT_MS = SessionKeys.NO_PROGRESS_TIMEOUT_MS;
     private static final int MAX_CONSECUTIVE_GESTURE_FAILURES =
@@ -69,13 +70,13 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private String pendingLaunchPackage = "";
     private int appliedEventTypes = -1;
     private boolean targetInForeground;
+    private String pendingTargetDeparture = "";
     private boolean swipeScheduled;
     private boolean contentAnalysisScheduled;
     private boolean gestureInFlight;
     private long actionEpoch;
     private boolean firstSwipeDelayElapsed;
     private boolean firstGestureRecorded;
-    private boolean firstGestureCompletionRecorded;
     private boolean gestureCancellationRecorded;
     private boolean gestureDispatchFailureRecorded;
     private int swipeCount;
@@ -167,12 +168,13 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private final Runnable verifyListReturnRunnable = this::verifyListReturn;
     private final Runnable targetEntryProbe = this::checkPendingTargetEntry;
     private final Runnable appSwitchTimeoutRunnable = this::onAppSwitchTimeout;
+    private final Runnable targetDepartureCheck = this::confirmTargetDeparture;
 
     private final Runnable noProgressWatchdogRunnable = () -> {
         noProgressWatchdogScheduled = false;
         if (!canContinueSession()
                 || InteractionSession.isPaused(preferences)
-                || !targetInForeground) {
+                || !targetInForeground || !pendingTargetDeparture.isEmpty()) {
             return;
         }
         long idleMs = android.os.SystemClock.elapsedRealtime() - lastProgressAtElapsedMs;
@@ -185,7 +187,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 + (gestureInFlight ? "，仍在等待手势结果）" : "）");
         Diagnostics.info(this, Platform.labelFor(runner.targetPackage()) + "：" + reason + "，开始检查前台。");
         if (!isTargetApplicationWindowPresent()) {
-            onTargetLeft();
+            checkPossibleTargetDeparture("无进展检查时未找到目标窗口");
             return;
         }
         onPlatformStuck(reason);
@@ -449,6 +451,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             }
             return;
         }
+        if (!pendingTargetDeparture.isEmpty()) {
+            return;
+        }
         if (targetPackage.equals(currentPackage)) {
             if (!targetInForeground && !isTargetApplicationWindowPresent()) {
                 return;
@@ -475,7 +480,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 }
                 return;
             }
-            onTargetLeft();
+            checkPossibleTargetDeparture("窗口切换事件来自 "
+                    + (currentPackage.isEmpty() ? "未知应用" : currentPackage));
         }
         // Content-change events from other packages (IME, overlays, other accessibility windows)
         // do not prove that the target left the foreground and are ignored.
@@ -506,7 +512,6 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (enteredTarget) {
             firstSwipeDelayElapsed = false;
             firstGestureRecorded = false;
-            firstGestureCompletionRecorded = false;
             listExitRecoveryLaunched = false;
             engagementPhase = EngagementPlanner.Phase.LIKE;
             engagementInFlight = false;
@@ -530,7 +535,49 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         }
     }
 
-    private void onTargetLeft() {
+    private void checkPossibleTargetDeparture(String reason) {
+        if (targetInForeground && pendingTargetDeparture.isEmpty()) {
+            pendingTargetDeparture = reason;
+            handler.postDelayed(targetDepartureCheck, TARGET_DEPARTURE_CHECK_MS);
+        }
+    }
+
+    private void cancelTargetDepartureCheck() {
+        pendingTargetDeparture = "";
+        handler.removeCallbacks(targetDepartureCheck);
+    }
+
+    private void confirmTargetDeparture() {
+        String reason = pendingTargetDeparture;
+        pendingTargetDeparture = "";
+        if (reason.isEmpty() || !targetInForeground || !canContinueSession()) {
+            return;
+        }
+        if (!isTargetApplicationWindowPresent()) {
+            onTargetLeft(reason);
+            return;
+        }
+        Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
+                + " 窗口短暂不可见，已重新确认，保留已刷 "
+                + runner.activeVideos() + "/" + runner.quota() + "。");
+        if (InteractionSession.isPaused(preferences)) {
+            return;
+        }
+        if (!noProgressWatchdogScheduled) {
+            long idleMs = android.os.SystemClock.elapsedRealtime() - lastProgressAtElapsedMs;
+            scheduleNoProgressWatchdog(NO_PROGRESS_TIMEOUT_MS - idleMs);
+        }
+        if (listBackMayExit) {
+            handler.removeCallbacks(verifyListReturnRunnable);
+            verifyListReturn();
+        } else if (engagementBusy) {
+            scheduleEngagementStep(0L);
+        } else if (!swipeScheduled && !contentAnalysisScheduled) {
+            scheduleNext();
+        }
+    }
+
+    private void onTargetLeft(String reason) {
         if (listBackMayExit && preferences != null && !InteractionSession.isPaused(preferences)) {
             listBackMayExit = false;
             recoverAccidentalListExit();
@@ -567,7 +614,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (leftTarget) {
             notifications.publish(preferences, progressMessage(R.string.phase_waiting_return));
             Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
-                    + " 离开前台，任务已暂停并等待返回。");
+                    + " 确认离开前台，已刷 " + runner.activeVideos() + "/" + runner.quota()
+                    + "，任务等待返回（" + reason + "）。");
         }
     }
 
@@ -877,6 +925,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 && PreviewPlatformPolicy.isInternalTestExecutable(runner.targetPackage())
                 && screenReady()
                 && targetInForeground
+                && pendingTargetDeparture.isEmpty()
                 && !gestureInFlight
                 && SessionStore.isRunning(preferences)
                 && runner.remainingMs(System.currentTimeMillis()) > 0L
@@ -1015,6 +1064,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         cancelContentAnalysis();
         cancelAppSwitchTimeout();
         cancelNoProgressWatchdog();
+        cancelTargetDepartureCheck();
         handler.removeCallbacks(confirmListEntryRunnable);
         // Cancelling confirm without clearing the flag would permanently skip swipe scheduling.
         listEntryInFlight = false;
@@ -1112,6 +1162,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (runner == null
                 || !SessionStore.isRunning(preferences)
                 || InteractionSession.isPaused(preferences)
+                || !pendingTargetDeparture.isEmpty()
                 || gestureInFlight
                 || swipeScheduled) {
             return;
@@ -1282,8 +1333,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         }
         AccessibilityNodeInfo root = obtainTargetApplicationRoot();
         if (root == null) {
-            // No target application window on screen: the user really left the target app.
-            onTargetLeft();
+            checkPossibleTargetDeparture("互动检查时未找到目标窗口");
             return;
         }
         EngagementActions.Scan scan = EngagementActions.scan(root, runner.targetPackage());
@@ -1429,7 +1479,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         Rect bounds = swipeBounds();
         if (bounds == null) {
             if (!isTargetApplicationWindowPresent()) {
-                onTargetLeft();
+                checkPossibleTargetDeparture("关闭互动浮层前未找到目标窗口");
                 return;
             }
             engagementPhase = EngagementPlanner.Phase.DONE;
@@ -1517,8 +1567,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 }
                 return;
             }
-            // The active window is no longer the target app: never swipe someone else's screen.
-            onTargetLeft();
+            checkPossibleTargetDeparture("上滑前未找到目标窗口");
             return;
         }
         if (!SessionStore.reserveGestureAttempt(preferences, runner.startedAt())) {
@@ -1607,6 +1656,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private void onSwipeCompleted(boolean countsAsMatch, boolean scanLimitAfterSwipe) {
         if (!canContinueSession()
                 || !targetInForeground
+                || !pendingTargetDeparture.isEmpty()
                 || InteractionSession.isPaused(preferences)) {
             return;
         }
@@ -1653,7 +1703,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
      * failures. May park the platform for one revisit instead of counting a final skip.
      */
     private void handlePlatformException(String reason) {
-        if (runner == null || !SessionStore.isRunning(preferences)) {
+        if (!canContinueSession() || !pendingTargetDeparture.isEmpty()) {
             return;
         }
         cancelPendingSwipe();
@@ -1710,7 +1760,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     private void onGestureFailure(String reason) {
-        if (runner == null || !SessionStore.isRunning(preferences)) {
+        if (runner == null || !SessionStore.isRunning(preferences) || !pendingTargetDeparture.isEmpty()) {
             return;
         }
         if (SwipeLoopPolicy.actionAfterGestureFailure()
@@ -1753,6 +1803,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     private void resetSurfaceAssist() {
+        cancelTargetDepartureCheck();
         watchingListDetail = false;
         listEntryInFlight = false;
         skipListProbeForCurrentVideo = false;
@@ -1907,7 +1958,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     private void verifyListReturn() {
-        if (!canContinueSession()) {
+        if (!canContinueSession() || !pendingTargetDeparture.isEmpty()) {
             return;
         }
         if (InteractionSession.isPaused(preferences)) {
@@ -1954,6 +2005,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     private void recoverAccidentalListExit() {
+        cancelTargetDepartureCheck();
         listExitRecoveryLaunched = true;
         watchingListDetail = false;
         listEntryInFlight = false;
@@ -1986,7 +2038,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (bounds == null) {
             // Target window missing: same as a normal swipe miss — pause/wait, do not invent BACK.
             if (!isTargetApplicationWindowPresent()) {
-                onTargetLeft();
+                checkPossibleTargetDeparture("列表滚动前未找到目标窗口");
             }
             return false;
         }
@@ -2066,12 +2118,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         persistRunner();
         if (fromGesture) {
             swipeCount++;
-            if (!firstGestureCompletionRecorded) {
-                firstGestureCompletionRecorded = true;
-                Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
-                        + " 本次进入前台后的首个上滑手势已完成（已刷 "
-                        + runner.activeVideos() + "/" + runner.quota() + "）。");
-            }
+            Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
+                    + " 上滑手势已完成（已刷 " + runner.activeVideos() + "/" + runner.quota() + "）。");
         } else if (videoCounted) {
             Diagnostics.info(this, "已从列表详情返回，本条计入已刷 "
                     + runner.activeVideos() + "/" + runner.quota() + "。");
@@ -2215,7 +2263,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
      * model is configured. Anything else keeps the existing defer-and-revisit path.
      */
     private void onPlatformStuck(String reason) {
-        if (!canContinueSession()) {
+        if (!canContinueSession() || !pendingTargetDeparture.isEmpty()) {
             return;
         }
         if (VisionClickPolicy.keepWaitingForUser(targetInForeground,
@@ -2238,7 +2286,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             if (isTargetApplicationWindowPresent()) {
                 handlePlatformException(reason + "；弹窗挡住了可滑动区域");
             } else {
-                onTargetLeft();
+                checkPossibleTargetDeparture("恢复上滑前未找到目标窗口");
             }
             return;
         }
@@ -2405,7 +2453,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     }
 
     private void dispatchVisionTap(float x, float y, long epoch, String reason) {
-        if (!canContinueSession()) {
+        if (!canContinueSession() || !pendingTargetDeparture.isEmpty()) {
             return;
         }
         if (!canAct() || epoch != actionEpoch) {
