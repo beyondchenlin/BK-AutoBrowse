@@ -42,6 +42,12 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".PlatformSwitchActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.platformSwitch" />
+
         <service
             android:name=".AutoSwipeAccessibilityService"
             android:description="@string/service_description"

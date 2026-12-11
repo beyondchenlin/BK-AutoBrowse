@@ -442,7 +442,6 @@
     <string name="summary_page_unknown">Page could not be identified safely; session stopped</string>
     <string name="summary_comment_recovery_failed">Comment panel could not return to video feed; session stopped</string>
     <string name="workflow_title">How to use</string>
-    <string name="workflow_preview_mode">Manual content research and one-time read-only inspection are available. Automatic tasks are unavailable; counts and keywords are research references.</string>
     <string name="workflow_verified_mode">Confirm permissions and the plan before starting. Unverified platforms are manual only.</string>
     <string name="workflow_step_permission">1. Enable the auto-swipe accessibility service</string>
     <string name="workflow_permission_help">Open accessibility settings, choose BK Content Assistant accessibility service under installed services, turn it on, then return. Turning it on does not start browsing; you still start from the task page. After you start, it can swipe and, when enabled, auto-like, auto-favorite, or send a short comment on the four first-phase apps.</string>
@@ -459,7 +458,6 @@
     <string name="home_service_view_settings">View accessibility settings</string>
     <string name="workflow_running_hint">Task running. You can stop it at any time.</string>
     <string name="workflow_start_saved">Start saved task</string>
-    <string name="workflow_auto_unavailable">Automatic browsing unavailable</string>
     <string name="workflow_save_plan">Save plan</string>
     <string name="guided_title">Current content research task</string>
     <string name="guided_start">Start manual research</string>

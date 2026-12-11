@@ -46,6 +46,15 @@ final class PlatformLaunchIntent {
         return fallback;
     }
 
+    static Intent forForegroundRetry(PackageManager packageManager, String packageName) {
+        if (packageManager == null || packageName == null || packageName.isEmpty()
+                || XHS_PACKAGE.equals(packageName)) {
+            return forPackage(packageManager, packageName);
+        }
+        Intent launcher = explicitLauncher(packageManager, packageName);
+        return launcher != null ? launcher : forPackage(packageManager, packageName);
+    }
+
     /**
      * Second try for Xiaohongshu only, after a launcher-style open did not reach the foreground.
      * Restricted to the Xiaohongshu package so another app cannot claim the scheme.

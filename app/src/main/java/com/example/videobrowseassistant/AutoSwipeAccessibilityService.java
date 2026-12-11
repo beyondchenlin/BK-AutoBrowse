@@ -102,8 +102,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private final LinkedHashSet<String> openedListCardKeys = new LinkedHashSet<>();
     private boolean watchingListDetail;
     private boolean listEntryInFlight;
-    /** One extra launch after a 15s switch timeout, before the exception path may skip. */
-    private boolean switchLaunchRetried;
+    private boolean foregroundLaunchTried;
     /** One Xiaohongshu home-scheme try after the launcher-style retry still did not arrive. */
     private boolean xhsSchemeLaunchTried;
     /** Associated-start allow is clicked at most once per launch wait. */
@@ -155,52 +154,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
     private final Runnable confirmListEntryRunnable = this::confirmListEntry;
     private final Runnable verifyListReturnRunnable = this::verifyListReturn;
-    private final Runnable cloneChooserProbe = () -> {
-        if (!maybeClickCloneChooser()) {
-            maybeClickAssociatedLaunchPrompt();
-        }
-    };
-
-    private final Runnable appSwitchTimeoutRunnable = () -> {
-        if (maybeClickCloneChooser()) {
-            scheduleTargetEntryTimeout(pendingLaunchPackage);
-            return;
-        }
-        if (maybeClickAssociatedLaunchPrompt()) {
-            scheduleTargetEntryTimeout(pendingLaunchPackage);
-            return;
-        }
-        String failedPackage = pendingLaunchPackage;
-        pendingLaunchPackage = "";
-        if (runner != null && !failedPackage.isEmpty()
-                && failedPackage.equals(runner.targetPackage())
-                && !targetInForeground
-                && SessionStore.isRunning(preferences)
-                && !InteractionSession.isPaused(preferences)) {
-            // The next app can already be on screen even if no window event marked it
-            // foreground. Do not skip it in that case.
-            if (isTargetApplicationWindowPresent()) {
-                Diagnostics.info(this, "切换超时检查时，窗口列表里已有 "
-                        + Platform.labelFor(failedPackage) + "，不跳过，继续上滑。");
-                onTargetEvent();
-                return;
-            }
-            if (!switchLaunchRetried && launchTargetPackage(failedPackage)) {
-                switchLaunchRetried = true;
-                Diagnostics.info(this, "切换后 15 秒未确认前台，已再打开一次 "
-                        + Platform.labelFor(failedPackage) + "，暂不跳过。");
-                return;
-            }
-            if (!xhsSchemeLaunchTried && launchXhsHomeScheme(failedPackage)) {
-                xhsSchemeLaunchTried = true;
-                Diagnostics.info(this, "桌面方式仍未进入小红书，已改用小红书首页链接再打开一次，暂不跳过。");
-                return;
-            }
-            switchLaunchRetried = false;
-            xhsSchemeLaunchTried = false;
-            handlePlatformException("切换后 15 秒未进入前台：" + Platform.labelFor(failedPackage));
-        }
-    };
+    private final Runnable targetEntryProbe = this::checkPendingTargetEntry;
+    private final Runnable appSwitchTimeoutRunnable = this::onAppSwitchTimeout;
 
     private final Runnable noProgressWatchdogRunnable = () -> {
         noProgressWatchdogScheduled = false;
@@ -281,6 +236,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     @Override
     public void onDestroy() {
         SessionCommands.unregister(this);
+        cancelAppSwitchTimeout();
         if (screenReceiverRegistered) {
             unregisterReceiver(screenOffReceiver);
             screenReceiverRegistered = false;
@@ -440,7 +396,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             cloneChoiceAppliedForLaunch = false;
             clonePreferLeftThisLaunch = swipeRandom.nextBoolean();
             scheduleTargetEntryTimeout(runner.targetPackage());
-            scheduleCloneChooserProbes();
+            scheduleTargetEntryProbes();
         }
         notifications.invalidate();
         notifications.publish(preferences, progressMessage(reconnect
@@ -480,12 +436,14 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return;
         }
 
-        if (!targetInForeground && isForegroundTransitionEvent(event.getEventType())) {
-            maybeClickCloneChooser();
-            maybeClickAssociatedLaunchPrompt();
-        }
         String currentPackage = event.getPackageName() == null ? "" : event.getPackageName().toString();
         String targetPackage = runner.targetPackage();
+        if (!pendingLaunchPackage.isEmpty()) {
+            if (targetPackage.equals(currentPackage) || isForegroundTransitionEvent(event.getEventType())) {
+                checkPendingTargetEntry();
+            }
+            return;
+        }
         if (targetPackage.equals(currentPackage)) {
             if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
                     || event.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
@@ -520,9 +478,6 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         // content identity — real feeds often lack comment/like/title chrome (UNKNOWN).
         boolean enteredTarget = !targetInForeground;
         targetInForeground = true;
-        switchLaunchRetried = false;
-        xhsSchemeLaunchTried = false;
-        associatedLaunchPromptClicked = false;
         cancelAppSwitchTimeout();
         if (gestureInFlight) {
             // Foreground is recorded and the switch timeout cancelled above; do not schedule
@@ -545,7 +500,6 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             engagementPhase = EngagementPlanner.Phase.LIKE;
             engagementInFlight = false;
             cancelPendingEngagement();
-            cancelCloneChooserProbes();
             markProgressAndArmWatchdog();
             notifications.publish(preferences, progressMessage(R.string.phase_in_foreground));
             if (runner.targetingEnabled()) {
@@ -967,7 +921,12 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
     private void cancelAppSwitchTimeout() {
         handler.removeCallbacks(appSwitchTimeoutRunnable);
+        cancelTargetEntryProbes();
+        PlatformSwitchActivity.cancel();
         pendingLaunchPackage = "";
+        foregroundLaunchTried = false;
+        xhsSchemeLaunchTried = false;
+        associatedLaunchPromptClicked = false;
     }
 
     private void scheduleTargetEntryTimeout(String packageName) {
@@ -976,12 +935,62 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         handler.postDelayed(appSwitchTimeoutRunnable, APP_SWITCH_TIMEOUT_MS);
     }
 
+    private boolean isWaitingForTarget(String packageName) {
+        return runner != null && !packageName.isEmpty()
+                && packageName.equals(pendingLaunchPackage) && packageName.equals(runner.targetPackage())
+                && !targetInForeground && SessionStore.isRunning(preferences)
+                && !InteractionSession.isPaused(preferences) && screenReady()
+                && runner.remainingMs(System.currentTimeMillis()) > 0L;
+    }
+
+    private boolean checkPendingTargetEntry() {
+        String packageName = pendingLaunchPackage;
+        if (!isWaitingForTarget(packageName)) {
+            return false;
+        }
+        if (maybeClickCloneChooser() || maybeClickAssociatedLaunchPrompt()) {
+            scheduleTargetEntryProbes();
+            return true;
+        }
+        if (!isTargetApplicationWindowPresent()) {
+            return false;
+        }
+        if (!listExitRecoveryLaunched && runner.consumeClearTaskOnNextLaunch()) {
+            persistRunner();
+        }
+        Diagnostics.info(this, "已确认 " + Platform.labelFor(packageName) + " 的窗口，继续任务。");
+        lastPageInspection = null;
+        lastPageInspectionAt = 0L;
+        onTargetEvent();
+        return true;
+    }
+
+    private void onAppSwitchTimeout() {
+        String packageName = pendingLaunchPackage;
+        if (!isWaitingForTarget(packageName) || checkPendingTargetEntry()) {
+            return;
+        }
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        CharSequence foregroundPackage = root == null ? null : root.getPackageName();
+        ContentScanner.recycle(root);
+        String label = Platform.labelFor(packageName);
+        Diagnostics.info(this, "未确认进入 " + label + "，当前活动窗口："
+                + (foregroundPackage == null ? "无法读取" : foregroundPackage) + "。");
+        if (retryPlatformFromForeground(packageName, !listExitRecoveryLaunched)) {
+            return;
+        }
+        PlatformSwitchActivity.cancel();
+        if (!xhsSchemeLaunchTried && launchXhsHomeScheme(this, packageName)) {
+            return;
+        }
+        handlePlatformException("切换等待超时：" + label);
+    }
+
     private void cancelAllTimers() {
         cancelPendingSwipe();
         cancelContentAnalysis();
         cancelAppSwitchTimeout();
         cancelNoProgressWatchdog();
-        cancelCloneChooserProbes();
         handler.removeCallbacks(confirmListEntryRunnable);
         // Cancelling confirm without clearing the flag would permanently skip swipe scheduling.
         listEntryInFlight = false;
@@ -1663,7 +1672,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         Diagnostics.info(this, "正在打开 " + Platform.labelFor(nextPackage) + "（队列位置 "
                 + (runner.activeIndex() + 1) + "/" + runner.queue().size()
                 + "，已完成条数 " + runner.activeVideos() + "/" + runner.quota() + "）。");
-        if (!launchTargetPackage(nextPackage)) {
+        if (!launchTargetPackage(this, nextPackage, true)
+                && !retryPlatformFromForeground(nextPackage, true)) {
             handlePlatformException("无法打开目标平台：" + Platform.labelFor(nextPackage));
         }
     }
@@ -1723,7 +1733,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         visionAttemptedThisVisit = false;
         visionInFlight = false;
         visionEpoch = -1L;
-        cancelCloneChooserProbes();
+        cancelTargetEntryProbes();
         handler.removeCallbacks(confirmListEntryRunnable);
         handler.removeCallbacks(verifyListReturnRunnable);
     }
@@ -1930,8 +1940,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         int kept = runner.activeVideos();
         Diagnostics.info(this, "列表返回离开了目标应用，已刷 " + kept + "/" + runner.quota()
                 + " 保留，重新打开且不清空对方页面栈。");
-        if (!launchTargetPackage(runner.targetPackage(), false)) {
-            handlePlatformException("列表返回后无法重新打开：" + Platform.labelFor(runner.targetPackage()));
+        String packageName = runner.targetPackage();
+        if (!launchTargetPackage(this, packageName, false)
+                && !retryPlatformFromForeground(packageName, false)) {
+            handlePlatformException("列表返回后无法重新打开：" + Platform.labelFor(packageName));
         }
     }
 
@@ -2086,7 +2098,6 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 return false;
             }
             cloneChoiceAppliedForLaunch = true;
-            cancelCloneChooserProbes();
             if (!key.isEmpty() && preferences != null) {
                 preferences.edit().putString(key, CloneChooserMemory.encode(target.side)).apply();
             }
@@ -2100,15 +2111,15 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         }
     }
 
-    private void scheduleCloneChooserProbes() {
-        handler.removeCallbacks(cloneChooserProbe);
-        handler.postDelayed(cloneChooserProbe, 450L);
-        handler.postDelayed(cloneChooserProbe, 1_400L);
-        handler.postDelayed(cloneChooserProbe, 2_600L);
+    private void scheduleTargetEntryProbes() {
+        cancelTargetEntryProbes();
+        handler.postDelayed(targetEntryProbe, 450L);
+        handler.postDelayed(targetEntryProbe, 1_400L);
+        handler.postDelayed(targetEntryProbe, 2_600L);
     }
 
-    private void cancelCloneChooserProbes() {
-        handler.removeCallbacks(cloneChooserProbe);
+    private void cancelTargetEntryProbes() {
+        handler.removeCallbacks(targetEntryProbe);
     }
 
     /** @return true when an associated-start "allow open" button was clicked */
@@ -2133,27 +2144,37 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             associatedLaunchPromptClicked = true;
             Diagnostics.info(this, "系统询问是否允许打开 "
                     + Platform.labelFor(packageName) + "，已点允许，暂不跳过。");
+            scheduleTargetEntryTimeout(packageName);
             return true;
         } finally {
             ContentScanner.recycle(allow);
         }
     }
 
-    private boolean launchXhsHomeScheme(String packageName) {
+    private boolean launchXhsHomeScheme(Context context, String packageName) {
         Intent launch = PlatformLaunchIntent.xhsHomeFallback(packageName);
         if (launch == null) {
             return false;
         }
         try {
-            startActivity(launch);
-            scheduleTargetEntryTimeout(packageName);
-            scheduleCloneChooserProbes();
+            context.startActivity(launch);
+            xhsSchemeLaunchTried = true;
+            Diagnostics.info(this, "已请求通过小红书首页链接打开。");
+            watchPlatformLaunch(packageName);
             return true;
         } catch (ActivityNotFoundException | SecurityException exception) {
             Diagnostics.error(this, "小红书首页链接打不开："
                     + exception.getClass().getSimpleName() + "。");
             return false;
         }
+    }
+
+    private void watchPlatformLaunch(String packageName) {
+        cloneChoiceAppliedForLaunch = false;
+        associatedLaunchPromptClicked = false;
+        clonePreferLeftThisLaunch = swipeRandom.nextBoolean();
+        scheduleTargetEntryTimeout(packageName);
+        scheduleTargetEntryProbes();
     }
 
     /**
@@ -2192,7 +2213,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         startVisionCapture(reason, new Rect(bounds));
     }
 
-    @SuppressLint("NewApi")
+    @SuppressLint("UseRequiresApi")
     @TargetApi(Build.VERSION_CODES.R)
     private void startVisionCapture(String reason, Rect allowed) {
         visionInFlight = true;
@@ -2234,7 +2255,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         }
     }
 
-    @SuppressLint("NewApi")
+    @SuppressLint("UseRequiresApi")
     @TargetApi(Build.VERSION_CODES.R)
     private void encodeAndLocate(long epoch, String reason, Rect allowed, ScreenshotResult result,
                                  HardwareBuffer buffer) {
@@ -2390,20 +2411,44 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         gestureInFlight = true;
     }
 
-    private boolean launchTargetPackage(String packageName) {
-        return launchTargetPackage(packageName, true);
+    private boolean retryPlatformFromForeground(String packageName, boolean allowClear) {
+        if (foregroundLaunchTried) {
+            return false;
+        }
+        foregroundLaunchTried = true;
+        String label = Platform.labelFor(packageName);
+        try {
+            PlatformSwitchActivity.request(this, activity -> {
+                if (!isWaitingForTarget(packageName)) {
+                    return;
+                }
+                if (!launchTargetPackage(activity, packageName, allowClear)
+                        && (xhsSchemeLaunchTried || !launchXhsHomeScheme(activity, packageName))) {
+                    handlePlatformException("从 BK 前台无法打开：" + label);
+                }
+            });
+            scheduleTargetEntryTimeout(packageName);
+            scheduleTargetEntryProbes();
+            Diagnostics.info(this, "已请求从 BK 前台重新打开 " + label + "。");
+            return true;
+        } catch (ActivityNotFoundException | SecurityException exception) {
+            Diagnostics.error(this, "无法打开 BK 切换界面："
+                    + exception.getClass().getSimpleName() + "。");
+            return false;
+        }
     }
 
     /**
      * @param allowClear revisit launches may clear the other app's task. Accidental list-back
      *                   recovery must not: that would drop the page stack and is not a revisit.
      */
-    private boolean launchTargetPackage(String packageName, boolean allowClear) {
-        Intent launch = PlatformLaunchIntent.forPackage(getPackageManager(), packageName);
+    private boolean launchTargetPackage(Context context, String packageName, boolean allowClear) {
+        boolean fromService = context == this;
+        Intent launch = fromService
+                ? PlatformLaunchIntent.forPackage(getPackageManager(), packageName)
+                : PlatformLaunchIntent.forForegroundRetry(getPackageManager(), packageName);
         if (launch == null) {
-            launch = PlatformLaunchIntent.xhsHomeFallback(packageName);
-        }
-        if (launch == null) {
+            Diagnostics.error(this, "系统未提供 " + Platform.labelFor(packageName) + " 的启动入口。");
             return false;
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -2414,28 +2459,17 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
         }
         try {
-            cloneChoiceAppliedForLaunch = false;
-            associatedLaunchPromptClicked = false;
-            clonePreferLeftThisLaunch = swipeRandom.nextBoolean();
-            startActivity(launch);
-            if (runner != null && allowClear) {
-                runner.consumeClearTaskOnNextLaunch();
-            }
-            if (clearTask && runner != null) {
+            context.startActivity(launch);
+            Diagnostics.info(this, (fromService ? "无障碍服务" : "BK 前台") + "已请求打开 "
+                    + Platform.labelFor(packageName) + "。");
+            if (clearTask) {
                 Diagnostics.info(this, "回头打开 " + Platform.labelFor(packageName)
                         + "：已请求清空对方页面栈（FLAG_ACTIVITY_CLEAR_TASK），已刷条数保留为 "
-                        + runner.activeVideos() + "/" + runner.quota()
-                        + "。系统选择框不在对方栈内，清栈不一定能关掉它。");
+                        + runner.activeVideos() + "/" + runner.quota() + "。");
             }
-            scheduleTargetEntryTimeout(packageName);
-            scheduleCloneChooserProbes();
+            watchPlatformLaunch(packageName);
             return true;
         } catch (ActivityNotFoundException | SecurityException exception) {
-            if (launchXhsHomeScheme(packageName)) {
-                xhsSchemeLaunchTried = true;
-                Diagnostics.info(this, "桌面方式打不开小红书，已改用小红书首页链接。");
-                return true;
-            }
             Diagnostics.error(this, "系统拒绝打开 " + Platform.labelFor(packageName) + "："
                     + exception.getClass().getSimpleName() + "。");
             return false;

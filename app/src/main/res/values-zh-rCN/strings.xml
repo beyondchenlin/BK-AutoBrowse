@@ -442,7 +442,6 @@
     <string name="summary_page_unknown">无法安全识别当前页面，任务已停止</string>
     <string name="summary_comment_recovery_failed">评论区未能返回视频页面，任务已停止</string>
     <string name="workflow_title">使用步骤</string>
-    <string name="workflow_preview_mode">当前开放手动内容研究和单次只读检查。自动任务未开放，数量和关键词作为研究参考。</string>
     <string name="workflow_verified_mode">先确认授权和计划，再由你主动启动任务。未验收的平台只能手动浏览。</string>
     <string name="workflow_step_permission">1. 开启自动滑动无障碍服务</string>
     <string name="workflow_permission_help">点击按钮进入系统无障碍设置，在已安装的服务中选择“BK 智能浏览助手无障碍服务”并手动开启，然后返回。开启后不会自动开始浏览，需要你在任务页主动点启动。服务只按计划上滑和切换平台，不会自动点赞、收藏或发送评论。</string>
@@ -459,7 +458,6 @@
     <string name="home_service_view_settings">查看无障碍设置</string>
     <string name="workflow_running_hint">任务正在运行，可随时停止。</string>
     <string name="workflow_start_saved">启动已保存任务</string>
-    <string name="workflow_auto_unavailable">自动浏览执行暂未开放</string>
     <string name="workflow_save_plan">保存计划</string>
     <string name="guided_title">当前内容研究任务</string>
     <string name="guided_start">开始手动研究任务</string>

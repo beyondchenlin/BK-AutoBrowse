@@ -506,7 +506,7 @@ final class SessionRunner {
         return clearTaskOnNextLaunch;
     }
 
-    /** Consumes the one-shot clear-task flag after a launch attempt. */
+    /** Consumes the one-shot clear-task flag once the next launch reaches the target. */
     boolean consumeClearTaskOnNextLaunch() {
         boolean clear = clearTaskOnNextLaunch;
         clearTaskOnNextLaunch = false;
