@@ -158,29 +158,47 @@ public class EngagementActionsTest {
 
     @Test
     public void douyinTalkBackRecognizesTheReportedLikeAndFavoriteLabels() {
-        assertDouyinToggle("未点赞 喜欢1.9万 按钮", null, 1040,
+        assertSpokenToggle(Platform.DOUYIN, "未点赞 喜欢1.9万 按钮", null, 1040,
                 EngagementLabels.Kind.LIKE, EngagementLabels.State.OFF);
-        assertDouyinToggle("未选中 收藏2038 按钮，点按两次可以激活", null, 1360,
+        assertSpokenToggle(Platform.DOUYIN, "未选中 收藏2038 按钮，点按两次可以激活", null, 1360,
                 EngagementLabels.Kind.FAVORITE, EngagementLabels.State.OFF);
-        assertDouyinToggle("喜欢 1.9万", "已点赞", 1040,
+        assertSpokenToggle(Platform.DOUYIN, "喜欢 1.9万", "已点赞", 1040,
                 EngagementLabels.Kind.LIKE, EngagementLabels.State.ON);
-        assertDouyinToggle("收藏2038", "已选中", 1360,
+        assertSpokenToggle(Platform.DOUYIN, "收藏2038", "已选中", 1360,
                 EngagementLabels.Kind.FAVORITE, EngagementLabels.State.ON);
     }
 
     @Test
     public void douyinTalkBackRequiresExplicitConsistentStateInTheVideoRail() {
-        assertDouyinToggle("喜欢1.9万 按钮", null, 1040,
+        assertSpokenToggle(Platform.DOUYIN, "喜欢1.9万 按钮", null, 1040,
                 EngagementLabels.Kind.LIKE, EngagementLabels.State.UNKNOWN);
-        assertDouyinToggle("未点赞 喜欢1.9万 按钮", "已点赞", 1040,
+        assertSpokenToggle(Platform.DOUYIN, "未点赞 喜欢1.9万 按钮", "已点赞", 1040,
                 EngagementLabels.Kind.LIKE, EngagementLabels.State.CONFLICT);
-        assertDouyinToggle("未选中 收藏2038 按钮，点按两次可以激活", null, 1840,
+        assertSpokenToggle(Platform.DOUYIN, "未选中 收藏2038 按钮，点按两次可以激活", null, 1840,
                 EngagementLabels.Kind.NONE, EngagementLabels.State.UNKNOWN);
     }
 
-    private static void assertDouyinToggle(String label, String state, int centerY,
+    @Test
+    public void kuaishouSpokenLikeUsesTheExplicitState() {
+        assertSpokenToggle(Platform.KUAISHOU, "未点赞  点赞3531 点按两次即可激活", null, 1040,
+                EngagementLabels.Kind.LIKE, EngagementLabels.State.OFF);
+        assertSpokenToggle(Platform.KUAISHOU, "已点赞  点赞3531 点按两次即可激活", null, 1040,
+                EngagementLabels.Kind.LIKE, EngagementLabels.State.ON);
+    }
+
+    @Test
+    public void xiaohongshuSpokenLikeCountDoesNotProveToggleState() {
+        assertSpokenToggle(Platform.REDNOTE, "点赞7367 点赞两次即可激活，", null, 1040,
+                EngagementLabels.Kind.LIKE, EngagementLabels.State.UNKNOWN);
+        assertSpokenToggle(Platform.REDNOTE, "点赞7367 点按两次即可激活", "已点赞", 1040,
+                EngagementLabels.Kind.LIKE, EngagementLabels.State.ON);
+        assertSpokenToggle(Platform.REDNOTE, "作者分享笔记，点赞7367 点按两次即可激活", null, 1040,
+                EngagementLabels.Kind.NONE, EngagementLabels.State.UNKNOWN);
+    }
+
+    private static void assertSpokenToggle(Platform platform, String label, String state, int centerY,
                                            EngagementLabels.Kind expectedKind, EngagementLabels.State expectedState) {
-        String target = Platform.DOUYIN.packageName;
+        String target = platform.packageName;
         AccessibilityNodeInfo root = AccessibilityNodeInfo.obtain();
         root.setPackageName(target);
         root.setBoundsInScreen(new Rect(0, 0, 1000, 2000));

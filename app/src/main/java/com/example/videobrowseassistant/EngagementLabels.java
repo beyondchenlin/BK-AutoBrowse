@@ -10,13 +10,13 @@ final class EngagementLabels {
             "^(点赞|未点赞|已点赞|取消点赞|收藏|未收藏|已收藏|取消收藏|评论|查看评论|打开评论)"
                     + "[,，:：\\s]*[0-9]+(?:[.,][0-9]+)*\\s*[万亿kmw]?\\s*(?:次|条)?"
                     + "(?:[,，\\s]+(未点赞|已点赞|未收藏|已收藏))?$");
-    private static final String DOUYIN_STATE = "(未点赞|已点赞|未收藏|已收藏|未选中|已选中|选中)";
+    private static final String SPOKEN_STATE = "(未点赞|已点赞|未收藏|已收藏|未选中|已选中|选中)";
     private static final String SEPARATOR = "[\\s,，、:：。]*";
-    private static final Pattern DOUYIN_TOGGLE = Pattern.compile(
-            "^(?:" + DOUYIN_STATE + SEPARATOR + ")?(喜欢|点赞|收藏)"
+    private static final Pattern SPOKEN_TOGGLE = Pattern.compile(
+            "^(?:" + SPOKEN_STATE + SEPARATOR + ")?(喜欢|点赞|收藏)"
                     + "(?:" + SEPARATOR + "[0-9]+(?:[.,][0-9]+)*\\s*[万亿]?)?"
-                    + "(?:" + SEPARATOR + DOUYIN_STATE + ")?(?:" + SEPARATOR + "按钮)?"
-                    + "(?:" + SEPARATOR + "点按两次可以激活)?[。]?$");
+                    + "(?:" + SEPARATOR + SPOKEN_STATE + ")?(?:" + SEPARATOR + "按钮)?"
+                    + "(?:" + SEPARATOR + "点[按赞]两次(?:可以|即可)激活)?" + SEPARATOR + "$");
 
     enum Kind {
         NONE,
@@ -48,20 +48,26 @@ final class EngagementLabels {
     }
 
     static Control classifyForPackage(String packageName, CharSequence actionLabel, CharSequence stateLabel) {
-        if (Platform.DOUYIN.packageName.equals(packageName)) {
-            Matcher spoken = DOUYIN_TOGGLE.matcher(canonical(actionLabel));
-            if (spoken.matches()) {
+        if (supportsSpokenToggles(packageName)) {
+            Matcher spoken = SPOKEN_TOGGLE.matcher(canonical(actionLabel));
+            if (spoken.matches()
+                    && (!"喜欢".equals(spoken.group(2)) || Platform.DOUYIN.packageName.equals(packageName))) {
                 Kind kind = "收藏".equals(spoken.group(2)) ? Kind.FAVORITE : Kind.LIKE;
-                Control prefix = new Control(kind, douyinState(kind, spoken.group(1)));
-                Control suffix = new Control(kind, douyinState(kind, spoken.group(3)));
-                Control state = new Control(kind, douyinState(kind, canonical(stateLabel)));
+                Control prefix = new Control(kind, spokenState(kind, spoken.group(1)));
+                Control suffix = new Control(kind, spokenState(kind, spoken.group(3)));
+                Control state = new Control(kind, spokenState(kind, canonical(stateLabel)));
                 return agree(agree(prefix, suffix), state);
             }
         }
         return classify(actionLabel, stateLabel);
     }
 
-    private static State douyinState(Kind kind, String state) {
+    static boolean supportsSpokenToggles(String packageName) {
+        return Platform.DOUYIN.packageName.equals(packageName) || Platform.KUAISHOU.packageName.equals(packageName)
+                || Platform.REDNOTE.packageName.equals(packageName);
+    }
+
+    private static State spokenState(Kind kind, String state) {
         if ("未选中".equals(state)) {
             return State.OFF;
         }

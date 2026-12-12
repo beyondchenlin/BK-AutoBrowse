@@ -146,9 +146,9 @@ final class EngagementActions {
                 if (!node.isEditable() && !node.isPassword() && !BottomChromePolicy.isForbiddenEngagementTarget(
                         bounds.left, bounds.top, bounds.right, bounds.bottom,
                         screenWidth, screenHeight, labelText)) {
-                    boolean douyinToggleLabels = Platform.DOUYIN.packageName.equals(expectedPackage)
-                            && isInVideoActionRail(screen, bounds);
-                    inspectControl(scan, node, description, bounds, douyinToggleLabels, rail);
+                    String labelPackage = EngagementLabels.supportsSpokenToggles(expectedPackage)
+                            && isInVideoActionRail(screen, bounds) ? expectedPackage : "";
+                    inspectControl(scan, node, description, bounds, labelPackage, rail);
                 }
                 int childCount = node.getChildCount();
                 int children = Math.min(childCount, PageStructure.MAX_CHILDREN);
@@ -185,7 +185,7 @@ final class EngagementActions {
     }
 
     private static void inspectControl(Scan scan, AccessibilityNodeInfo node, CharSequence description,
-                                       Rect bounds, boolean douyinToggleLabels, Douyin410401Rail rail) {
+                                       Rect bounds, String labelPackage, Douyin410401Rail rail) {
         AccessibilityNodeInfo.AccessibilityAction click = standardClick(node);
         CharSequence actionLabel = click == null ? null : click.getLabel();
         if (click != null || node.isClickable()) {
@@ -202,10 +202,9 @@ final class EngagementActions {
         }
         CharSequence state = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? node.getStateDescription() : null;
         CharSequence text = node.getText();
-        if (TextUtils.isEmpty(state) && douyinToggleLabels) {
+        if (TextUtils.isEmpty(state) && !labelPackage.isEmpty()) {
             state = text;
         }
-        String labelPackage = douyinToggleLabels ? Platform.DOUYIN.packageName : "";
         EngagementLabels.Control control = EngagementLabels.classifyForPackage(labelPackage, description, state);
         if (control.kind == EngagementLabels.Kind.NONE) {
             control = EngagementLabels.classifyForPackage(labelPackage, text, state);
