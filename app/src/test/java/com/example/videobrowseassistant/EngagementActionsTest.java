@@ -151,6 +151,62 @@ public class EngagementActionsTest {
         }
     }
 
+    @Test
+    public void douyinSampleFindsCommentAndPreservesUnknownToggleStates() {
+        assertDouyinRail("41.4.0 (410401)", false, BuildConfig.DEBUG);
+    }
+
+    @Test
+    public void douyinRailRefusesOtherBuildsAndDuplicatedControls() {
+        assertDouyinRail("41.4.0 (41409900)", false, false);
+        assertDouyinRail("41.4.0 (410401)", true, false);
+    }
+
+    private static void assertDouyinRail(String version, boolean duplicate, boolean matched) {
+        String target = Platform.DOUYIN.packageName;
+        AccessibilityNodeInfo root = AccessibilityNodeInfo.obtain();
+        root.setPackageName(target);
+        root.setBoundsInScreen(new Rect(0, 0, 1000, 2000));
+        root.setVisibleToUser(true);
+        List<AccessibilityNodeInfo> nodes = new ArrayList<>();
+        String[] ids = {"user_avatar", "gt3", "e54", "d_b", "zso"};
+        int[] center = {860, 1040, 1200, 1360, 1540};
+        for (int index = 0; index < ids.length; index++) {
+            nodes.add(addRailControl(root, target, ids[index], center[index]));
+        }
+        if (duplicate) {
+            nodes.add(addRailControl(root, target, "e54", 1200));
+        }
+        EngagementActions.Scan scan = EngagementActions.scan(root, target, version, new AccessibilityReadBudget());
+        try {
+            assertEquals(matched, scan.versionedDouyinRail);
+            assertEquals(matched, scan.versionedCommentEntry);
+            assertEquals(matched, scan.commentOpenNode != null);
+            assertFalse(EngagementLabels.shouldActivate(scan.like));
+            assertFalse(EngagementLabels.shouldActivate(scan.favorite));
+            if (matched) {
+                assertEquals(EngagementLabels.Kind.LIKE, scan.like.kind);
+                assertEquals(EngagementLabels.Kind.FAVORITE, scan.favorite.kind);
+                assertEquals(target + ":id/e54", scan.commentOpenNode.getViewIdResourceName());
+            }
+        } finally {
+            scan.recycleOwned();
+            for (AccessibilityNodeInfo node : nodes) {
+                ContentScanner.recycle(node);
+            }
+            ContentScanner.recycle(root);
+        }
+    }
+
+    private static AccessibilityNodeInfo addRailControl(
+            AccessibilityNodeInfo root, String target, String id, int y) {
+        AccessibilityNodeInfo node = control(target, null, AccessibilityNodeInfo.ACTION_CLICK, null);
+        node.setBoundsInScreen(new Rect(830, y - 80, 990, y + 80));
+        node.setViewIdResourceName(target + ":id/" + id);
+        Shadows.shadowOf(root).addChild(node);
+        return node;
+    }
+
     private static AccessibilityNodeInfo control(String target, String description, int action, String actionLabel) {
         AccessibilityNodeInfo node = AccessibilityNodeInfo.obtain();
         node.setPackageName(target);

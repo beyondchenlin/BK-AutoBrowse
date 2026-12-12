@@ -34,6 +34,10 @@ final class EngagementActions {
         int labeledClickNodes;
         boolean partial;
         boolean folderPickerVisible;
+        boolean sensitiveUi;
+        boolean commentComposerConfirmed;
+        boolean versionedDouyinRail;
+        boolean versionedCommentEntry;
         AccessibilityNodeInfo likeNode;
         AccessibilityNodeInfo favoriteNode;
         AccessibilityNodeInfo commentOpenNode;
@@ -70,12 +74,34 @@ final class EngagementActions {
     }
 
     static Scan scan(AccessibilityNodeInfo root, String expectedPackage, AccessibilityReadBudget budget) {
+        return scan(root, expectedPackage, "", budget);
+    }
+
+    static Scan scan(AccessibilityNodeInfo root, String expectedPackage, String version,
+                     AccessibilityReadBudget budget) {
         Scan scan = new Scan();
         if (root == null || expectedPackage == null || expectedPackage.isEmpty()) {
             return scan;
         }
         Rect screen = new Rect();
         root.getBoundsInScreen(screen);
+        Douyin410401Rail rail = Douyin410401Rail.appliesTo(expectedPackage, version)
+                ? new Douyin410401Rail(screen) : null;
+        try {
+            inspectWindow(root, expectedPackage, budget, screen, scan, rail);
+            if (rail != null && budget.hasTime()) {
+                rail.apply(scan);
+            }
+            return scan;
+        } finally {
+            if (rail != null) {
+                rail.recycle();
+            }
+        }
+    }
+
+    private static void inspectWindow(AccessibilityNodeInfo root, String expectedPackage,
+                                      AccessibilityReadBudget budget, Rect screen, Scan scan, Douyin410401Rail rail) {
         int screenWidth = screen.width();
         int screenHeight = screen.height();
         Rect bounds = new Rect();
@@ -104,14 +130,23 @@ final class EngagementActions {
                         ContentScanner.recycle(scan.editableNode);
                         scan.editableNode = null;
                     }
+                    String hint = EngagementLabels.canonical(node.getHintText());
+                    scan.commentComposerConfirmed |= "写评论".equals(hint) || "发表评论".equals(hint)
+                            || "添加评论".equals(hint);
                 }
                 CharSequence description = firstLabel(node);
+                String label = EngagementLabels.canonical(description);
+                scan.sensitiveUi |= node.isPassword() || "验证码".equals(label) || "手机号登录".equals(label)
+                        || "立即登录".equals(label) || "发送私信".equals(label) || "立即支付".equals(label)
+                        || "分享到".equals(label);
+                scan.commentComposerConfirmed |= ListReadingPolicy.isCommentsHeading(label)
+                        || "发送评论".equals(label) || "发布评论".equals(label);
                 node.getBoundsInScreen(bounds);
                 String labelText = description == null ? "" : description.toString();
                 if (!node.isEditable() && !node.isPassword() && !BottomChromePolicy.isForbiddenEngagementTarget(
                         bounds.left, bounds.top, bounds.right, bounds.bottom,
                         screenWidth, screenHeight, labelText)) {
-                    inspectControl(scan, node, description);
+                    inspectControl(scan, node, description, bounds, rail);
                 }
                 int childCount = node.getChildCount();
                 int children = Math.min(childCount, PageStructure.MAX_CHILDREN);
@@ -135,10 +170,10 @@ final class EngagementActions {
         while (!pending.isEmpty()) {
             ContentScanner.recycle(pending.removeFirst());
         }
-        return scan;
     }
 
-    private static void inspectControl(Scan scan, AccessibilityNodeInfo node, CharSequence description) {
+    private static void inspectControl(Scan scan, AccessibilityNodeInfo node,
+                                       CharSequence description, Rect bounds, Douyin410401Rail rail) {
         AccessibilityNodeInfo.AccessibilityAction click = standardClick(node);
         CharSequence actionLabel = click == null ? null : click.getLabel();
         if (click != null || node.isClickable()) {
@@ -165,6 +200,9 @@ final class EngagementActions {
                 || control.kind == EngagementLabels.Kind.FAVORITE)) {
             EngagementLabels.State checked = node.isChecked() ? EngagementLabels.State.ON : EngagementLabels.State.OFF;
             control = EngagementLabels.agree(control, new EngagementLabels.Control(control.kind, checked));
+        }
+        if (rail != null) {
+            rail.observe(node, bounds, click, control);
         }
         switch (control.kind) {
             case FOLDER_PICKER:

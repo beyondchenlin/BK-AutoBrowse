@@ -370,6 +370,43 @@ public class PlatformEntryTest {
     }
 
     @Test
+    @SuppressWarnings("deprecation")
+    public void versionedCommentEntryCannotSendFromAnUnidentifiedEditor() {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        String target = Platform.DOUYIN.packageName;
+        AccessibilityNodeInfo root = pageNode(target, "", new Rect(0, 0, 1080, 1920));
+        AccessibilityNodeInfo editor = pageNode(target, "", new Rect(10, 1580, 700, 1700));
+        AccessibilityNodeInfo send = pageNode(target, "发送", new Rect(890, 1580, 1050, 1700));
+        int[] sent = {0};
+        try {
+            startSession(service, target, 5, 0);
+            SharedPreferences preferences = service.getSharedPreferences(SessionKeys.PREFS, Context.MODE_PRIVATE);
+            preferences.edit().putString(EngagementPlan.KEY_COMMENT_ORDINALS, "0").apply();
+            editor.setEditable(true);
+            editor.setText(EngagementSession.resolveCommentDraft(preferences, System.currentTimeMillis(), 0));
+            addClick(send, () -> sent[0]++);
+            Shadows.shadowOf(root).addChild(editor);
+            Shadows.shadowOf(root).addChild(send);
+            service.foreground = target;
+            service.page = root;
+            notifyWindowChange(service, target);
+            ReflectionHelpers.setField(service, "engagementPhase", EngagementPlanner.Phase.COMMENT_SEND);
+            ReflectionHelpers.setField(service, "versionedCommentInProgress", true);
+            ReflectionHelpers.callInstanceMethod(service, "runEngagementStep");
+
+            assertEquals(0, sent[0]);
+            assertEquals(0, EngagementSession.commentCount(preferences));
+            assertTrue(Diagnostics.all(service).contains("尚未识别到明确的评论区，跳过发送"));
+        } finally {
+            controller.destroy();
+            for (AccessibilityNodeInfo node : List.of(root, editor, send)) {
+                ContentScanner.recycle(node);
+            }
+        }
+    }
+
+    @Test
     public void unrecognizedXiaohongshuPageDoesNotFallThroughToCountedSwipes() {
         ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
         WindowService service = controller.get();
