@@ -236,14 +236,15 @@ final class EngagementPlan {
         return plan != null && plan.commentOrdinals.contains(ordinal);
     }
 
-    static String describe(Plan plan) {
+    static String describe(Plan plan, boolean commentEnabled) {
         if (plan == null) {
             return "";
         }
         return "本轮计划 " + plan.totalVideos + " 条：随机点赞 " + plan.likeTarget
                 + " 次" + humanOrdinals(plan.likeOrdinals) + "，收藏 " + plan.favoriteTarget
-                + " 次" + humanOrdinals(plan.favoriteOrdinals) + "，评论 " + plan.commentTarget
-                + " 次" + humanOrdinals(plan.commentOrdinals) + "。";
+                + " 次" + humanOrdinals(plan.favoriteOrdinals)
+                + (commentEnabled ? "，评论 " + plan.commentTarget + " 次" + humanOrdinals(plan.commentOrdinals)
+                        : "，评论 0 次") + "。";
     }
 
     private static String humanOrdinals(List<Integer> ordinals) {

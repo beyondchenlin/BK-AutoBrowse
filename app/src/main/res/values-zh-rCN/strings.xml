@@ -104,7 +104,7 @@
     <string name="auto_like_switch">上滑前自动点赞</string>
     <string name="auto_favorite_switch">上滑前自动收藏</string>
     <string name="auto_comment_switch">上滑前自动发评论</string>
-    <string name="auto_engagement_intro">内部测试默认打开这三项。只有你点启动后才会执行，且仅限首期四个应用。</string>
+    <string name="auto_engagement_intro">点赞和收藏默认开启，发评论需要手动开启。互动在你启动任务后执行，仅限首期四个应用。</string>
     <string name="comment_candidate_row">%1$d. %2$s</string>
     <string name="comment_candidate_select_description">选择第 %1$d 条候选并准备填入</string>
     <string name="action_select_candidate">选择并准备填入</string>
@@ -463,7 +463,7 @@
     <string name="workflow_save_hint">计划有未保存的修改，请先保存。保存不会自动启动。</string>
     <string name="workflow_install_hint">请确认所有计划平台已安装，返回配置即可调整。</string>
     <string name="workflow_manual_hint">已保存计划，可以开始手动研究任务，并逐个平台核对。不会自动翻页、点赞或统计观看量。</string>
-    <string name="workflow_internal_test_mode">抖音、快手、哔哩哔哩、小红书的发行验收尚未通过。内部测试可由你主动启动自动浏览；打开应用不会自动开始。启动后的自动点赞/收藏/发评论跟随互动页开关（默认打开）。</string>
+    <string name="workflow_internal_test_mode">抖音、快手、哔哩哔哩、小红书的发行验收尚未通过。点启动后开始内部测试。点赞、收藏和发评论由互动页开关控制，发评论默认关闭。</string>
     <string name="workflow_internal_test_hint">已保存计划。点启动后才会上滑和切换平台，发行验收仍未通过。自动点赞/收藏/发评论跟随互动页开关。</string>
     <string name="workflow_verified_hint">已保存计划。自动执行仅限已验收的平台，启动前检查权限与当前设置。</string>
     <string name="home_service_view_settings">查看无障碍设置</string>

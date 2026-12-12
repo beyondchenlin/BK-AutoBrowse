@@ -104,7 +104,7 @@
     <string name="auto_like_switch">Auto-like before swipe</string>
     <string name="auto_favorite_switch">Auto-favorite before swipe</string>
     <string name="auto_comment_switch">Auto-send comment before swipe</string>
-    <string name="auto_engagement_intro">These three switches default on for internal tests. They only run after you tap start, and only on the four first-phase apps.</string>
+    <string name="auto_engagement_intro">Likes and favorites are on by default. Sending comments requires opt-in. These actions run in the four first-phase apps after you start a session.</string>
     <string name="comment_candidate_row">%1$d. %2$s</string>
     <string name="comment_candidate_select_description">Prepare suggestion number %1$d</string>
     <string name="action_select_candidate">Select and prepare</string>
@@ -463,7 +463,7 @@
     <string name="workflow_save_hint">Save the changes first. Saving never starts a task automatically.</string>
     <string name="workflow_install_hint">Make sure every planned app is installed, or edit the plan.</string>
     <string name="workflow_manual_hint">Start your saved manual research plan and review each platform. No automatic scrolling, likes, or view counting.</string>
-    <string name="workflow_internal_test_mode">Release acceptance for Douyin, Kuaishou, Bilibili and Xiaohongshu is still pending. An internal test starts only when you tap start. Opening the app does not start browsing. After start, auto-like / favorite / comment follow the Interaction toggles (on by default).</string>
+    <string name="workflow_internal_test_mode">Release acceptance for Douyin, Kuaishou, Bilibili and Xiaohongshu is still pending. Tap start to run an internal test. The Interaction page controls likes, favorites and comments. Sending comments is off by default.</string>
     <string name="workflow_internal_test_hint">Plan saved. Swipes and app switches begin only after you tap start. Release acceptance is still pending. Auto-like / favorite / comment follow the Interaction toggles.</string>
     <string name="workflow_verified_hint">Plan saved. Automatic execution is limited to approved platforms; permissions and settings are checked before start.</string>
     <string name="home_service_view_settings">View accessibility settings</string>

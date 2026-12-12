@@ -10,10 +10,14 @@ import org.junit.Test;
 
 public class EngagementSessionTest {
     @Test
-    public void defaultsAreEnabled() {
+    public void likeAndFavoriteDefaultOnAndCommentRequiresOptIn() {
         InMemoryPreferences preferences = new InMemoryPreferences();
         assertTrue(EngagementSession.isLikeEnabled(preferences));
         assertTrue(EngagementSession.isFavoriteEnabled(preferences));
+        assertFalse(EngagementSession.isCommentEnabled(preferences));
+        preferences.edit().putBoolean("auto_comment_enabled", true).apply();
+        assertFalse(EngagementSession.isCommentEnabled(preferences));
+        preferences.edit().putBoolean(EngagementSession.KEY_AUTO_COMMENT_ENABLED, true).apply();
         assertTrue(EngagementSession.isCommentEnabled(preferences));
     }
 

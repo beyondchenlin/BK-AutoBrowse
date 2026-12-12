@@ -820,14 +820,15 @@ public class MainActivity extends Activity implements PageHost {
             return;
         }
         String first = queue.get(0);
+        boolean commentEnabled = EngagementSession.isCommentEnabled(preferences);
         Diagnostics.info(this, "多平台会话已创建：" + queue.size() + " 个平台，计划共 "
                 + plan.total() + " 条，独立配额已冻结。"
                 + (SessionStore.hasTimeLimit(preferences) ? "整批限时 30 分钟。" : "整批不限时。")
                 + (targeting.isReady() ? "内容定向已冻结。" : "普通浏览模式。")
-                + EngagementPlan.describe(EngagementPlan.loadOrCreate(preferences))
+                + EngagementPlan.describe(EngagementPlan.loadOrCreate(preferences), commentEnabled)
                 + "互动开关：点赞" + (EngagementSession.isLikeEnabled(preferences) ? "开" : "关")
                 + "、收藏" + (EngagementSession.isFavoriteEnabled(preferences) ? "开" : "关")
-                + "、评论" + (EngagementSession.isCommentEnabled(preferences) ? "开" : "关") + "。"
+                + "、评论" + (commentEnabled ? "开" : "关") + "。"
                 + "正在打开 " + Platform.labelFor(first) + "。");
         if (!launchPlatform(this, first)) {
             SessionStore.stop(preferences, getString(R.string.summary_start_failed), false,

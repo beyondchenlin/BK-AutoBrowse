@@ -383,7 +383,8 @@ public class PlatformEntryTest {
         try {
             startSession(service, target, 5, 0);
             SharedPreferences preferences = service.getSharedPreferences(SessionKeys.PREFS, Context.MODE_PRIVATE);
-            preferences.edit().putString(EngagementPlan.KEY_COMMENT_ORDINALS, "0").apply();
+            preferences.edit().putString(EngagementPlan.KEY_COMMENT_ORDINALS, "0")
+                    .putBoolean(EngagementSession.KEY_AUTO_COMMENT_ENABLED, true).apply();
             editor.setEditable(true);
             editor.setText(EngagementSession.resolveCommentDraft(preferences, System.currentTimeMillis(), 0));
             addClick(send, () -> sent[0]++);
@@ -423,6 +424,7 @@ public class PlatformEntryTest {
             startSession(service, target, 5, 0);
             SharedPreferences preferences = service.getSharedPreferences(SessionKeys.PREFS, Context.MODE_PRIVATE);
             preferences.edit().putString(EngagementPlan.KEY_COMMENT_ORDINALS, "0")
+                    .putBoolean(EngagementSession.KEY_AUTO_COMMENT_ENABLED, true)
                     .putBoolean(EngagementSession.KEY_AUTO_LIKE_ENABLED, false)
                     .putBoolean(EngagementSession.KEY_AUTO_FAVORITE_ENABLED, false).apply();
             addClick(comment, () -> openings[0]++);

@@ -178,9 +178,10 @@ public class EngagementPlanTest {
     public void describeUsesOneBasedHumanOrdinals() {
         EngagementPlan.Plan plan = new EngagementPlan.Plan(50, Arrays.asList(0, 12),
                 Arrays.asList(), Arrays.asList(30));
-        String text = EngagementPlan.describe(plan);
+        String text = EngagementPlan.describe(plan, true);
         assertTrue(text, text.contains("点赞 2 次（第 1、13 条）"));
         assertTrue(text, text.contains("收藏 0 次，"));
         assertTrue(text, text.contains("评论 1 次（第 31 条）"));
+        assertTrue(EngagementPlan.describe(plan, false).endsWith("评论 0 次。"));
     }
 }

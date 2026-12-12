@@ -4,12 +4,13 @@ import android.content.SharedPreferences;
 
 /**
  * User toggles and per-session counters for automated like / favorite / comment-send.
- * Defaults are on so a user-started internal-test session can engage without extra setup.
+ * Automated comment sending requires a separate opt-in.
  */
 final class EngagementSession {
     static final String KEY_AUTO_LIKE_ENABLED = "auto_like_enabled";
     static final String KEY_AUTO_FAVORITE_ENABLED = "auto_favorite_enabled";
-    static final String KEY_AUTO_COMMENT_ENABLED = "auto_comment_enabled";
+    // Require fresh opt-in after upgrading from builds that defaulted to sending comments.
+    static final String KEY_AUTO_COMMENT_ENABLED = "auto_comment_opt_in";
     static final String KEY_LIKE_COUNT = "session_auto_like_count";
     static final String KEY_FAVORITE_COUNT = "session_auto_favorite_count";
     static final String KEY_COMMENT_COUNT = "session_auto_comment_count";
@@ -36,7 +37,7 @@ final class EngagementSession {
     }
 
     static boolean isCommentEnabled(SharedPreferences preferences) {
-        return preferences != null && preferences.getBoolean(KEY_AUTO_COMMENT_ENABLED, true);
+        return preferences != null && preferences.getBoolean(KEY_AUTO_COMMENT_ENABLED, false);
     }
 
     static int likeCount(SharedPreferences preferences) {
