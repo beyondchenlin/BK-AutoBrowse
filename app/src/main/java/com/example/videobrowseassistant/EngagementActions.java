@@ -146,7 +146,9 @@ final class EngagementActions {
                 if (!node.isEditable() && !node.isPassword() && !BottomChromePolicy.isForbiddenEngagementTarget(
                         bounds.left, bounds.top, bounds.right, bounds.bottom,
                         screenWidth, screenHeight, labelText)) {
-                    inspectControl(scan, node, description, bounds, rail);
+                    boolean douyinToggleLabels = Platform.DOUYIN.packageName.equals(expectedPackage)
+                            && isInVideoActionRail(screen, bounds);
+                    inspectControl(scan, node, description, bounds, douyinToggleLabels, rail);
                 }
                 int childCount = node.getChildCount();
                 int children = Math.min(childCount, PageStructure.MAX_CHILDREN);
@@ -172,8 +174,18 @@ final class EngagementActions {
         }
     }
 
-    private static void inspectControl(Scan scan, AccessibilityNodeInfo node,
-                                       CharSequence description, Rect bounds, Douyin410401Rail rail) {
+    private static boolean isInVideoActionRail(Rect screen, Rect bounds) {
+        int x = bounds.centerX() - screen.left;
+        int y = bounds.centerY() - screen.top;
+        return screen.width() >= 200 && screen.height() >= 400 && !bounds.isEmpty() && screen.contains(bounds)
+                && x * 100 >= screen.width() * 78
+                && y * 100 >= screen.height() * 24 && y * 100 <= screen.height() * 85
+                && bounds.width() * 100 <= screen.width() * 27
+                && bounds.height() * 100 <= screen.height() * 16;
+    }
+
+    private static void inspectControl(Scan scan, AccessibilityNodeInfo node, CharSequence description,
+                                       Rect bounds, boolean douyinToggleLabels, Douyin410401Rail rail) {
         AccessibilityNodeInfo.AccessibilityAction click = standardClick(node);
         CharSequence actionLabel = click == null ? null : click.getLabel();
         if (click != null || node.isClickable()) {
@@ -189,11 +201,16 @@ final class EngagementActions {
             }
         }
         CharSequence state = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? node.getStateDescription() : null;
-        EngagementLabels.Control control = EngagementLabels.classify(description, state);
-        if (control.kind == EngagementLabels.Kind.NONE) {
-            control = EngagementLabels.classify(node.getText(), state);
+        CharSequence text = node.getText();
+        if (TextUtils.isEmpty(state) && douyinToggleLabels) {
+            state = text;
         }
-        EngagementLabels.Control clickControl = EngagementLabels.classify(actionLabel, state);
+        String labelPackage = douyinToggleLabels ? Platform.DOUYIN.packageName : "";
+        EngagementLabels.Control control = EngagementLabels.classifyForPackage(labelPackage, description, state);
+        if (control.kind == EngagementLabels.Kind.NONE) {
+            control = EngagementLabels.classifyForPackage(labelPackage, text, state);
+        }
+        EngagementLabels.Control clickControl = EngagementLabels.classifyForPackage(labelPackage, actionLabel, state);
         control = EngagementLabels.agree(control, clickControl);
         boolean clickMatches = click != null && (TextUtils.isEmpty(actionLabel) || clickControl.kind == control.kind);
         if (node.isCheckable() && (control.kind == EngagementLabels.Kind.LIKE

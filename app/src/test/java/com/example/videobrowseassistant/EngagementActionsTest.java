@@ -157,6 +157,53 @@ public class EngagementActionsTest {
     }
 
     @Test
+    public void douyinTalkBackRecognizesTheReportedLikeAndFavoriteLabels() {
+        assertDouyinToggle("未点赞 喜欢1.9万 按钮", null, 1040,
+                EngagementLabels.Kind.LIKE, EngagementLabels.State.OFF);
+        assertDouyinToggle("未选中 收藏2038 按钮，点按两次可以激活", null, 1360,
+                EngagementLabels.Kind.FAVORITE, EngagementLabels.State.OFF);
+        assertDouyinToggle("喜欢 1.9万", "已点赞", 1040,
+                EngagementLabels.Kind.LIKE, EngagementLabels.State.ON);
+        assertDouyinToggle("收藏2038", "已选中", 1360,
+                EngagementLabels.Kind.FAVORITE, EngagementLabels.State.ON);
+    }
+
+    @Test
+    public void douyinTalkBackRequiresExplicitConsistentStateInTheVideoRail() {
+        assertDouyinToggle("喜欢1.9万 按钮", null, 1040,
+                EngagementLabels.Kind.LIKE, EngagementLabels.State.UNKNOWN);
+        assertDouyinToggle("未点赞 喜欢1.9万 按钮", "已点赞", 1040,
+                EngagementLabels.Kind.LIKE, EngagementLabels.State.CONFLICT);
+        assertDouyinToggle("未选中 收藏2038 按钮，点按两次可以激活", null, 1840,
+                EngagementLabels.Kind.NONE, EngagementLabels.State.UNKNOWN);
+    }
+
+    private static void assertDouyinToggle(String label, String state, int centerY,
+                                           EngagementLabels.Kind expectedKind, EngagementLabels.State expectedState) {
+        String target = Platform.DOUYIN.packageName;
+        AccessibilityNodeInfo root = AccessibilityNodeInfo.obtain();
+        root.setPackageName(target);
+        root.setBoundsInScreen(new Rect(0, 0, 1000, 2000));
+        root.setVisibleToUser(true);
+        AccessibilityNodeInfo node = control(target, label, AccessibilityNodeInfo.ACTION_CLICK, null);
+        node.setBoundsInScreen(new Rect(830, centerY - 80, 990, centerY + 80));
+        node.setStateDescription(state);
+        Shadows.shadowOf(root).addChild(node);
+        EngagementActions.Scan scan = EngagementActions.scan(root, target, "41.5.0 (41500001)",
+                new AccessibilityReadBudget());
+        try {
+            EngagementLabels.Control found = expectedKind == EngagementLabels.Kind.LIKE ? scan.like : scan.favorite;
+            assertEquals(expectedKind, found.kind);
+            assertEquals(expectedState, found.state);
+            assertEquals(expectedState == EngagementLabels.State.OFF, EngagementLabels.shouldActivate(found));
+        } finally {
+            scan.recycleOwned();
+            ContentScanner.recycle(node);
+            ContentScanner.recycle(root);
+        }
+    }
+
+    @Test
     public void douyinRailRefusesOtherBuildsAndDuplicatedControls() {
         assertDouyinRail("41.4.0 (41409900)", false, false);
         assertDouyinRail("41.4.0 (410401)", true, false);

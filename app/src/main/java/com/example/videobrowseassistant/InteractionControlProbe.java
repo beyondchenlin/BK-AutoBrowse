@@ -12,12 +12,14 @@ final class InteractionControlProbe {
     private static final int MAX_CONTROLS = 24;
     private static final Pattern RESOURCE_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{0,79}");
     private final String prefix;
+    private final String target;
     private final Rect window;
     private final Set<String> controls = new LinkedHashSet<>();
     private final Rect bounds = new Rect();
     private boolean limited;
 
     InteractionControlProbe(String target, Rect window) {
+        this.target = target;
         prefix = target + ":id/";
         this.window = new Rect(window);
     }
@@ -36,7 +38,7 @@ final class InteractionControlProbe {
             return;
         }
         boolean click = node.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
-        EngagementLabels.Control semantic = EngagementLabels.classify(description, state);
+        EngagementLabels.Control semantic = EngagementLabels.classifyForPackage(target, description, state);
         String checked = node.isCheckable() ? (node.isChecked() ? "on" : "off") : "-";
         String entry = name + " x=" + percent(bounds.centerX() - window.left, window.width())
                 + " y=" + percent(bounds.centerY() - window.top, window.height())

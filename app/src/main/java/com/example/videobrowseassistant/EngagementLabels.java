@@ -10,6 +10,13 @@ final class EngagementLabels {
             "^(点赞|未点赞|已点赞|取消点赞|收藏|未收藏|已收藏|取消收藏|评论|查看评论|打开评论)"
                     + "[,，:：\\s]*[0-9]+(?:[.,][0-9]+)*\\s*[万亿kmw]?\\s*(?:次|条)?"
                     + "(?:[,，\\s]+(未点赞|已点赞|未收藏|已收藏))?$");
+    private static final String DOUYIN_STATE = "(未点赞|已点赞|未收藏|已收藏|未选中|已选中|选中)";
+    private static final String SEPARATOR = "[\\s,，、:：。]*";
+    private static final Pattern DOUYIN_TOGGLE = Pattern.compile(
+            "^(?:" + DOUYIN_STATE + SEPARATOR + ")?(喜欢|点赞|收藏)"
+                    + "(?:" + SEPARATOR + "[0-9]+(?:[.,][0-9]+)*\\s*[万亿]?)?"
+                    + "(?:" + SEPARATOR + DOUYIN_STATE + ")?(?:" + SEPARATOR + "按钮)?"
+                    + "(?:" + SEPARATOR + "点按两次可以激活)?[。]?$");
 
     enum Kind {
         NONE,
@@ -38,6 +45,32 @@ final class EngagementLabels {
     }
 
     private EngagementLabels() {
+    }
+
+    static Control classifyForPackage(String packageName, CharSequence actionLabel, CharSequence stateLabel) {
+        if (Platform.DOUYIN.packageName.equals(packageName)) {
+            Matcher spoken = DOUYIN_TOGGLE.matcher(canonical(actionLabel));
+            if (spoken.matches()) {
+                Kind kind = "收藏".equals(spoken.group(2)) ? Kind.FAVORITE : Kind.LIKE;
+                Control prefix = new Control(kind, douyinState(kind, spoken.group(1)));
+                Control suffix = new Control(kind, douyinState(kind, spoken.group(3)));
+                Control state = new Control(kind, douyinState(kind, canonical(stateLabel)));
+                return agree(agree(prefix, suffix), state);
+            }
+        }
+        return classify(actionLabel, stateLabel);
+    }
+
+    private static State douyinState(Kind kind, String state) {
+        if ("未选中".equals(state)) {
+            return State.OFF;
+        }
+        if ("已选中".equals(state) || "选中".equals(state)) {
+            return State.ON;
+        }
+        State matching = kind == Kind.LIKE ? likeState(state) : favoriteState(state);
+        State other = kind == Kind.LIKE ? favoriteState(state) : likeState(state);
+        return other == State.UNKNOWN ? matching : State.CONFLICT;
     }
 
     static Control classify(CharSequence actionDescription, CharSequence stateDescription) {

@@ -97,7 +97,8 @@ final class Douyin410401Rail {
 
     private static EngagementLabels.Control toggleState(AccessibilityNodeInfo node, String action) {
         CharSequence state = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? node.getStateDescription() : null;
-        EngagementLabels.Control control = EngagementLabels.classify(action, state);
+        EngagementLabels.Control control = EngagementLabels.classifyForPackage(Platform.DOUYIN.packageName,
+                action, state);
         if (!node.isCheckable()) {
             return control;
         }
