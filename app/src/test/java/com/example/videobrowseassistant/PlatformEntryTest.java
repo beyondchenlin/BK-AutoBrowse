@@ -392,7 +392,7 @@ public class PlatformEntryTest {
             service.page = root;
             notifyWindowChange(service, target);
             ReflectionHelpers.setField(service, "engagementPhase", EngagementPlanner.Phase.COMMENT_SEND);
-            ReflectionHelpers.setField(service, "versionedCommentInProgress", true);
+            ReflectionHelpers.setField(service, "requiresVerifiedCommentComposer", true);
             ReflectionHelpers.callInstanceMethod(service, "runEngagementStep");
 
             assertEquals(0, sent[0]);

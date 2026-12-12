@@ -26,6 +26,10 @@ final class EngagementActions {
         int favoriteMatches;
         int commentOpenMatches;
         int commentSendMatches;
+        int favoriteDirectMatches;
+        int favoriteRailMatches;
+        int commentOpenDirectMatches;
+        int commentOpenRailMatches;
         int editableMatches;
         int visibleNodes;
         int clickableNodes;
@@ -38,6 +42,8 @@ final class EngagementActions {
         boolean commentComposerConfirmed;
         boolean versionedDouyinRail;
         boolean versionedCommentEntry;
+        boolean kuaishouFavoriteFromRail;
+        boolean kuaishouCommentFromRail;
         AccessibilityNodeInfo likeNode;
         AccessibilityNodeInfo favoriteNode;
         AccessibilityNodeInfo commentOpenNode;
@@ -87,21 +93,30 @@ final class EngagementActions {
         root.getBoundsInScreen(screen);
         Douyin410401Rail rail = Douyin410401Rail.appliesTo(expectedPackage, version)
                 ? new Douyin410401Rail(screen) : null;
+        KuaishouFeedTargets kuaishou = Platform.KUAISHOU.packageName.equals(expectedPackage)
+                ? new KuaishouFeedTargets(screen.width(), screen.height()) : null;
         try {
-            inspectWindow(root, expectedPackage, budget, screen, scan, rail);
+            inspectWindow(root, expectedPackage, budget, screen, scan, rail, kuaishou);
             if (rail != null && budget.hasTime()) {
                 rail.apply(scan);
+            }
+            if (kuaishou != null && budget.hasTime()) {
+                kuaishou.apply(scan);
             }
             return scan;
         } finally {
             if (rail != null) {
                 rail.recycle();
             }
+            if (kuaishou != null) {
+                kuaishou.recycle();
+            }
         }
     }
 
     private static void inspectWindow(AccessibilityNodeInfo root, String expectedPackage,
-                                      AccessibilityReadBudget budget, Rect screen, Scan scan, Douyin410401Rail rail) {
+                                      AccessibilityReadBudget budget, Rect screen, Scan scan,
+                                      Douyin410401Rail rail, KuaishouFeedTargets kuaishou) {
         int screenWidth = screen.width();
         int screenHeight = screen.height();
         Rect bounds = new Rect();
@@ -148,7 +163,7 @@ final class EngagementActions {
                         screenWidth, screenHeight, labelText)) {
                     String labelPackage = EngagementLabels.supportsSpokenToggles(expectedPackage)
                             && isInVideoActionRail(screen, bounds) ? expectedPackage : "";
-                    inspectControl(scan, node, description, bounds, labelPackage, rail);
+                    inspectControl(scan, node, description, bounds, labelPackage, rail, kuaishou);
                 }
                 int childCount = node.getChildCount();
                 int children = Math.min(childCount, PageStructure.MAX_CHILDREN);
@@ -185,7 +200,8 @@ final class EngagementActions {
     }
 
     private static void inspectControl(Scan scan, AccessibilityNodeInfo node, CharSequence description,
-                                       Rect bounds, String labelPackage, Douyin410401Rail rail) {
+                                       Rect bounds, String labelPackage, Douyin410401Rail rail,
+                                       KuaishouFeedTargets kuaishou) {
         AccessibilityNodeInfo.AccessibilityAction click = standardClick(node);
         CharSequence actionLabel = click == null ? null : click.getLabel();
         if (click != null || node.isClickable()) {
@@ -219,6 +235,9 @@ final class EngagementActions {
         }
         if (rail != null) {
             rail.observe(node, bounds, click, control);
+        }
+        if (kuaishou != null) {
+            kuaishou.observe(node, control, bounds, clickMatches, !labelPackage.isEmpty());
         }
         switch (control.kind) {
             case FOLDER_PICKER:

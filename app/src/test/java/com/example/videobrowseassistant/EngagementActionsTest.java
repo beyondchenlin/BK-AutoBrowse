@@ -187,6 +187,67 @@ public class EngagementActionsTest {
     }
 
     @Test
+    public void kuaishouChoosesTheUniqueCommentAndFavoriteOnTheVideoRail() {
+        assertKuaishouDuplicates(true, false, true);
+    }
+
+    @Test
+    public void kuaishouLeavesDuplicatesUnresolvedWithoutAUniqueRailMatch() {
+        assertKuaishouDuplicates(true, true, false);
+        assertKuaishouDuplicates(false, false, false);
+    }
+
+    private static void assertKuaishouDuplicates(boolean anchor, boolean secondInRail, boolean matched) {
+        String target = Platform.KUAISHOU.packageName;
+        AccessibilityNodeInfo root = AccessibilityNodeInfo.obtain();
+        root.setPackageName(target);
+        root.setBoundsInScreen(new Rect(0, 0, 1000, 2000));
+        root.setVisibleToUser(true);
+        List<AccessibilityNodeInfo> nodes = new ArrayList<>();
+        if (anchor) {
+            nodes.add(addKuaishouControl(root, "点赞3531", "like_anchor", 910, 1040));
+        }
+        nodes.add(addKuaishouControl(root, "查看评论", "rail_comment", 910, 1190));
+        nodes.add(addKuaishouControl(root, "未收藏 收藏2038", "rail_favorite", 910, 1320));
+        int otherX = secondInRail ? 880 : 350;
+        nodes.add(addKuaishouControl(root, "评论", "other_comment", otherX, 1460));
+        nodes.add(addKuaishouControl(root, "取消收藏", "other_favorite", otherX, 1590));
+        EngagementActions.Scan scan = EngagementActions.scan(root, target, new AccessibilityReadBudget());
+        try {
+            assertEquals(2, scan.commentOpenMatches);
+            assertEquals(2, scan.favoriteMatches);
+            assertEquals(2, scan.commentOpenDirectMatches);
+            assertEquals(2, scan.favoriteDirectMatches);
+            assertEquals(matched, scan.kuaishouCommentFromRail);
+            assertEquals(matched, scan.kuaishouFavoriteFromRail);
+            if (matched) {
+                assertEquals(target + ":id/rail_comment", scan.commentOpenNode.getViewIdResourceName());
+                assertEquals(target + ":id/rail_favorite", scan.favoriteNode.getViewIdResourceName());
+                assertTrue(EngagementLabels.shouldActivate(scan.favorite));
+            } else {
+                assertNull(scan.commentOpenNode);
+                assertNull(scan.favoriteNode);
+            }
+        } finally {
+            scan.recycleOwned();
+            for (AccessibilityNodeInfo node : nodes) {
+                ContentScanner.recycle(node);
+            }
+            ContentScanner.recycle(root);
+        }
+    }
+
+    private static AccessibilityNodeInfo addKuaishouControl(
+            AccessibilityNodeInfo root, String description, String id, int x, int y) {
+        String target = Platform.KUAISHOU.packageName;
+        AccessibilityNodeInfo node = control(target, description, AccessibilityNodeInfo.ACTION_CLICK, null);
+        node.setBoundsInScreen(new Rect(x - 80, y - 70, x + 80, y + 70));
+        node.setViewIdResourceName(target + ":id/" + id);
+        Shadows.shadowOf(root).addChild(node);
+        return node;
+    }
+
+    @Test
     public void xiaohongshuSpokenLikeCountDoesNotProveToggleState() {
         assertSpokenToggle(Platform.REDNOTE, "点赞7367 点赞两次即可激活，", null, 1040,
                 EngagementLabels.Kind.LIKE, EngagementLabels.State.UNKNOWN);

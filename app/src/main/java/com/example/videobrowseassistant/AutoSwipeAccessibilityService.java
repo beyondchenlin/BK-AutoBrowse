@@ -98,7 +98,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private int lastEngagedOrdinal = -1;
     /** True after this video opened / filled / sent the comment composer. */
     private boolean commentSurfaceTouched;
-    private boolean versionedCommentInProgress;
+    private boolean requiresVerifiedCommentComposer;
     private int commentFillAttempts;
     private int commentDismissAttempts;
     private int platformPopupDismissAttempts;
@@ -410,7 +410,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         engagementBusy = false;
         lastEngagedOrdinal = -1;
         commentSurfaceTouched = false;
-        versionedCommentInProgress = false;
+        requiresVerifiedCommentComposer = false;
         commentFillAttempts = 0;
         commentDismissAttempts = 0;
         cancelPendingEngagement();
@@ -1273,7 +1273,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         engagementBusy = true;
         engagementPhase = EngagementPlanner.Phase.LIKE;
         commentSurfaceTouched = false;
-        versionedCommentInProgress = false;
+        requiresVerifiedCommentComposer = false;
         commentFillAttempts = 0;
         commentDismissAttempts = 0;
         runEngagementStep();
@@ -1460,7 +1460,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             }
             String draft = EngagementSession.resolveCommentDraft(preferences, System.currentTimeMillis(),
                     swipeCount);
-            boolean composerConfirmed = !versionedCommentInProgress
+            boolean composerConfirmed = !requiresVerifiedCommentComposer
                     || scan.commentComposerConfirmed && !scan.sensitiveUi;
             EngagementPlanner.Snapshot snapshot = new EngagementPlanner.Snapshot(
                     SessionStore.isRunning(preferences),
@@ -1539,17 +1539,21 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 acted = EngagementActions.click(scan.favoriteNode);
                 if (acted) {
                     EngagementSession.incrementFavorite(preferences);
-                    Diagnostics.info(this, "已提交收藏操作，结果待核验。");
+                    Diagnostics.info(this, scan.kuaishouFavoriteFromRail
+                            ? "已提交快手视频操作栏的收藏，结果待核验。" : "已提交收藏操作，结果待核验。");
                 }
                 break;
             case CLICK_COMMENT_OPEN:
                 acted = EngagementActions.click(scan.commentOpenNode);
                 if (acted) {
                     commentSurfaceTouched = true;
-                    versionedCommentInProgress = scan.versionedCommentEntry;
+                    requiresVerifiedCommentComposer = scan.versionedCommentEntry || scan.kuaishouCommentFromRail;
                     commentFillAttempts = 0;
-                    Diagnostics.info(this, versionedCommentInProgress
-                            ? "已通过抖音 41.4.0 控件请求打开评论，等待确认评论区。" : "已打开评论输入。");
+                    String message = scan.versionedCommentEntry
+                            ? "已通过抖音 41.4.0 控件请求打开评论，等待确认评论区。"
+                            : scan.kuaishouCommentFromRail
+                            ? "已通过快手视频操作栏请求打开评论，等待确认评论区。" : "已打开评论输入。";
+                    Diagnostics.info(this, message);
                 }
                 break;
             case FILL_COMMENT:
@@ -1591,14 +1595,16 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             case SKIP_FAVORITE_UNKNOWN:
                 Diagnostics.info(this, scan.versionedDouyinRail
                         ? "抖音已识别收藏按钮，当前收藏状态无法确认，跳过。"
+                        : scan.kuaishouFavoriteFromRail ? "快手已定位视频操作栏的收藏按钮，状态无法确认，跳过。"
                         : "计划收藏，控件状态无法确认，跳过本条收藏。");
                 return false;
             case SKIP_FAVORITE_FOLDER_AMBIGUOUS:
                 Diagnostics.info(this, "收藏夹选择不唯一，已跳过自动收藏。");
                 return false;
             case SKIP_COMMENT_MISSING:
-                if (versionedCommentInProgress && (!scan.commentComposerConfirmed || scan.sensitiveUi)) {
-                    Diagnostics.info(this, "抖音评论入口已请求打开，尚未识别到明确的评论区，跳过发送。");
+                if (requiresVerifiedCommentComposer && (!scan.commentComposerConfirmed || scan.sensitiveUi)) {
+                    Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
+                            + " 评论入口已请求打开，尚未识别到明确的评论区，跳过发送。");
                 } else if (engagementPhase == EngagementPlanner.Phase.COMMENT_FILL) {
                     logUnavailableControl("评论输入", scan.editableMatches, scan);
                 } else if (engagementPhase == EngagementPlanner.Phase.COMMENT_SEND) {
@@ -1623,9 +1629,20 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private void logUnavailableControl(String action, int matches, EngagementActions.Scan scan) {
         String reason = matches == 0 ? "未找到对应控件"
                 : matches == 1 ? "控件当前不可用" : "找到 " + matches + " 个候选，无法确定正确控件";
+        String target = runner.targetPackage();
         String counts = matches == 0 ? "（" + scan.diagnosticCounts() + "）" : "";
-        Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
-                + " 计划" + action + "，" + reason + counts + "。");
+        if (matches > 1 && Platform.KUAISHOU.packageName.equals(target)) {
+            if ("收藏".equals(action)) {
+                counts = kuaishouCandidateCounts(scan.favoriteDirectMatches, scan.favoriteRailMatches);
+            } else if ("评论入口".equals(action)) {
+                counts = kuaishouCandidateCounts(scan.commentOpenDirectMatches, scan.commentOpenRailMatches);
+            }
+        }
+        Diagnostics.info(this, Platform.labelFor(target) + " 计划" + action + "，" + reason + counts + "。");
+    }
+
+    private static String kuaishouCandidateCounts(int direct, int aligned) {
+        return "（可独立点击 " + direct + " 个，与点赞同栏 " + aligned + " 个）";
     }
 
     /**
@@ -2996,7 +3013,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         engagementBusy = false;
         lastEngagedOrdinal = -1;
         commentSurfaceTouched = false;
-        versionedCommentInProgress = false;
+        requiresVerifiedCommentComposer = false;
         commentFillAttempts = 0;
         commentDismissAttempts = 0;
         platformPopupDismissAttempts = 0;
