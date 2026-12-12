@@ -36,6 +36,8 @@ final class EngagementActions {
         int countOnlyNodes;
         int clickableNodesWithId;
         int labeledClickNodes;
+        int unreadableChildren;
+        boolean nodeLimitReached;
         boolean partial;
         boolean folderPickerVisible;
         boolean sensitiveUi;
@@ -57,9 +59,14 @@ final class EngagementActions {
         }
 
         String diagnosticCounts() {
-            return (partial ? "部分读取 " : "读取 ") + visibleNodes + " 节点，可点击 " + clickableNodes
+            String details = (partial ? "部分读取 " : "读取 ") + visibleNodes + " 节点，可点击 " + clickableNodes
                     + "，纯数字 " + countOnlyNodes + "，有控件 ID " + clickableNodesWithId
                     + "，有点击动作标签 " + labeledClickNodes;
+            if (partial) {
+                return details + "，子节点未返回 " + unreadableChildren
+                        + " 个" + (nodeLimitReached ? "，已达节点读取上限" : "");
+            }
+            return details;
         }
 
         void recycleOwned() {
@@ -125,6 +132,7 @@ final class EngagementActions {
         // Root is owned by the caller; children we obtain must be recycled or kept in Scan.
         pending.add(AccessibilityNodeInfo.obtain(root));
         int visited = 0;
+        int childQueries = 0;
         while (!pending.isEmpty() && visited < PageStructure.MAX_NODES && budget.hasTime()) {
             AccessibilityNodeInfo node = pending.removeFirst();
             visited++;
@@ -166,19 +174,22 @@ final class EngagementActions {
                     inspectControl(scan, node, description, bounds, labelPackage, rail, kuaishou);
                 }
                 int childCount = node.getChildCount();
-                int children = Math.min(childCount, PageStructure.MAX_CHILDREN);
                 int index = 0;
-                for (;
-                     index < children && visited + pending.size() < PageStructure.MAX_NODES
-                             && budget.hasTime(); index++) {
+                for (; index < childCount && childQueries < PageStructure.MAX_NODES - 1
+                        && budget.hasTime(); index++) {
+                    childQueries++;
                     AccessibilityNodeInfo child = node.getChild(index);
                     if (child != null) {
                         pending.addLast(child);
                     } else {
+                        scan.unreadableChildren++;
                         scan.partial = true;
                     }
                 }
-                scan.partial |= index < childCount;
+                if (index < childCount) {
+                    scan.partial = true;
+                    scan.nodeLimitReached |= childQueries >= PageStructure.MAX_NODES - 1;
+                }
             } finally {
                 ContentScanner.recycle(node);
             }

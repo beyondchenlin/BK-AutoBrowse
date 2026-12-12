@@ -94,6 +94,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private boolean engagementScheduled;
     /** True from the start of per-video engagement until it finishes and hands off to swipe. */
     private boolean engagementBusy;
+    private int engagementReadRetries;
     /** Session-wide video ordinal for which engagement already finished; skip re-engage on retry. */
     private int lastEngagedOrdinal = -1;
     /** True after this video opened / filled / sent the comment composer. */
@@ -133,6 +134,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private long visionEpoch = -1L;
     private static final long ENGAGEMENT_STEP_DELAY_MS = 900L;
     private static final long COMMENT_FILL_RETRY_DELAY_MS = 700L;
+    private static final long ENGAGEMENT_READ_RETRY_DELAY_MS = 350L;
+    private static final int MAX_ENGAGEMENT_READ_RETRIES = 2;
     private static final long COMMENT_DISMISS_DELAY_MS = 650L;
     private static final long PLATFORM_POPUP_DISMISS_SETTLE_MS = 450L;
     private long lastProgressAtElapsedMs;
@@ -1011,6 +1014,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private void cancelPendingEngagement() {
         handler.removeCallbacks(engagementRunnable);
         engagementScheduled = false;
+        engagementReadRetries = 0;
     }
 
     private void scheduleEngagementStep(long delayMs) {
@@ -1442,22 +1446,19 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         EngagementActions.Scan scan;
         try {
             scan = EngagementActions.scan(root, targetPackage, version, budget);
+            if (scan.unreadableChildren > 0 && engagementReadRetries < MAX_ENGAGEMENT_READ_RETRIES
+                    && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                clearCachedSubtree(root);
+            }
         } finally {
             ContentScanner.recycle(root);
         }
         try {
-            if (!budget.hasTime()) {
-                Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
-                        + " 互动控件检查超时，跳过本条互动并继续上滑流程（" + scan.diagnosticCounts() + "）。");
-                finishEngagementAndSwipe();
+            if (scan.partial || !budget.hasTime()) {
+                handleIncompleteEngagementScan(targetPackage, scan, budget);
                 return;
             }
-            if (scan.partial) {
-                Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
-                        + " 互动控件读取不完整，跳过本条互动（" + scan.diagnosticCounts() + "）。");
-                finishEngagementAndSwipe();
-                return;
-            }
+            engagementReadRetries = 0;
             String draft = EngagementSession.resolveCommentDraft(preferences, System.currentTimeMillis(),
                     swipeCount);
             boolean composerConfirmed = !requiresVerifiedCommentComposer
@@ -1485,6 +1486,26 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         } finally {
             scan.recycleOwned();
         }
+    }
+
+    private void handleIncompleteEngagementScan(String target, EngagementActions.Scan scan,
+                                                  AccessibilityReadBudget budget) {
+        String message = Platform.labelFor(target) + (budget.hasTime() ? " 互动控件读取不完整" : " 互动控件检查超时")
+                + "（" + scan.diagnosticCounts() + "）";
+        if (engagementReadRetries < MAX_ENGAGEMENT_READ_RETRIES) {
+            engagementReadRetries++;
+            Diagnostics.info(this, message + "，停在当前视频重新读取 " + engagementReadRetries
+                    + "/" + MAX_ENGAGEMENT_READ_RETRIES + "。");
+            scheduleEngagementStep(ENGAGEMENT_READ_RETRY_DELAY_MS);
+            return;
+        }
+        if (commentSurfaceTouched) {
+            Diagnostics.error(this, message + "，评论面板仍无法核对，已停止任务。");
+            stopSession(getString(R.string.summary_comment_recovery_failed), false, true);
+            return;
+        }
+        Diagnostics.info(this, message + "，重读后仍无法确认，跳过本条互动并继续上滑。");
+        finishEngagementAndSwipe();
     }
 
     private void processEngagementScan(

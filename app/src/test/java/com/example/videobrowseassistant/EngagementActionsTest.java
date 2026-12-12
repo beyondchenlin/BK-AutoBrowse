@@ -192,6 +192,35 @@ public class EngagementActionsTest {
     }
 
     @Test
+    public void scansWideParentsWithinTheOverallNodeBudget() {
+        String target = Platform.KUAISHOU.packageName;
+        AccessibilityNodeInfo root = AccessibilityNodeInfo.obtain();
+        root.setPackageName(target);
+        root.setBoundsInScreen(new Rect(0, 0, 1000, 2000));
+        root.setVisibleToUser(true);
+        List<AccessibilityNodeInfo> nodes = new ArrayList<>();
+        for (int index = 0; index < 40; index++) {
+            AccessibilityNodeInfo child = AccessibilityNodeInfo.obtain();
+            child.setPackageName(target);
+            Shadows.shadowOf(root).addChild(child);
+            nodes.add(child);
+        }
+        nodes.add(addKuaishouControl(root, "查看评论", "late_comment", 910, 1190));
+        EngagementActions.Scan scan = EngagementActions.scan(root, target, new AccessibilityReadBudget());
+        try {
+            assertFalse(scan.partial);
+            assertFalse(scan.nodeLimitReached);
+            assertEquals(target + ":id/late_comment", scan.commentOpenNode.getViewIdResourceName());
+        } finally {
+            scan.recycleOwned();
+            for (AccessibilityNodeInfo node : nodes) {
+                ContentScanner.recycle(node);
+            }
+            ContentScanner.recycle(root);
+        }
+    }
+
+    @Test
     public void kuaishouLeavesDuplicatesUnresolvedWithoutAUniqueRailMatch() {
         assertKuaishouDuplicates(true, true, false);
         assertKuaishouDuplicates(false, false, false);

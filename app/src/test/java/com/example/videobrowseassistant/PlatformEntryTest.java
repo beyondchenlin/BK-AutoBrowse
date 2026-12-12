@@ -26,6 +26,7 @@ import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
@@ -401,6 +402,54 @@ public class PlatformEntryTest {
         } finally {
             controller.destroy();
             for (AccessibilityNodeInfo node : List.of(root, editor, send)) {
+                ContentScanner.recycle(node);
+            }
+        }
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void incompleteKuaishouScanRetriesTheSameCommentBeforeSwiping() {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        String target = Platform.KUAISHOU.packageName;
+        Rect viewport = new Rect(0, 0, 1080, 1920);
+        AccessibilityNodeInfo crowded = pageNode(target, "", viewport);
+        AccessibilityNodeInfo complete = pageNode(target, "", viewport);
+        AccessibilityNodeInfo comment = pageNode(target, "查看评论", new Rect(880, 1050, 1050, 1190));
+        List<AccessibilityNodeInfo> nodes = new ArrayList<>(List.of(crowded, complete, comment));
+        int[] openings = {0};
+        try {
+            startSession(service, target, 5, 0);
+            SharedPreferences preferences = service.getSharedPreferences(SessionKeys.PREFS, Context.MODE_PRIVATE);
+            preferences.edit().putString(EngagementPlan.KEY_COMMENT_ORDINALS, "0")
+                    .putBoolean(EngagementSession.KEY_AUTO_LIKE_ENABLED, false)
+                    .putBoolean(EngagementSession.KEY_AUTO_FAVORITE_ENABLED, false).apply();
+            addClick(comment, () -> openings[0]++);
+            Shadows.shadowOf(crowded).addChild(comment);
+            Shadows.shadowOf(complete).addChild(comment);
+            for (int index = 0; index < PageStructure.MAX_NODES; index++) {
+                AccessibilityNodeInfo child = AccessibilityNodeInfo.obtain();
+                Shadows.shadowOf(crowded).addChild(child);
+                nodes.add(child);
+            }
+            service.foreground = target;
+            service.page = crowded;
+            notifyWindowChange(service, target);
+            Shadows.shadowOf(service).setCanDispatchGestures(true);
+            ReflectionHelpers.callInstanceMethod(service, "runEngagementStep");
+
+            assertEquals(0, openings[0]);
+            assertEquals(0, Shadows.shadowOf(service).getGesturesDispatched().size());
+            assertTrue(Diagnostics.all(service).contains("停在当前视频重新读取 1/2"));
+
+            service.page = complete;
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
+            assertEquals(1, openings[0]);
+            assertEquals(0, Shadows.shadowOf(service).getGesturesDispatched().size());
+        } finally {
+            controller.destroy();
+            for (AccessibilityNodeInfo node : nodes) {
                 ContentScanner.recycle(node);
             }
         }
