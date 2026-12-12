@@ -1890,6 +1890,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 ? getString(R.string.summary_all_done, runner.completedPlatforms())
                 : getString(R.string.summary_finished_with_skips,
                 runner.completedPlatforms(), runner.skippedPlatforms());
+        Diagnostics.info(this, "整批互动提交次数（结果待核验）为点赞 " + EngagementSession.likeCount(preferences)
+                + "、收藏 " + EngagementSession.favoriteCount(preferences)
+                + "、评论 " + EngagementSession.commentCount(preferences) + "。");
         stopSession(result, runner.finishedNormally(), false);
     }
 

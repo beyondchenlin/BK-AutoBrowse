@@ -127,6 +127,30 @@ public class EngagementActionsTest {
         }
     }
 
+    @Test
+    public void controlProbeReportsOnlyLayoutAndStaticMetadata() {
+        String target = Platform.DOUYIN.packageName;
+        AccessibilityNodeInfo node = control(target, "页面上不应分享的字",
+                AccessibilityNodeInfo.ACTION_CLICK, "页面上不应分享的动作");
+        node.setBoundsInScreen(new Rect(780, 960, 980, 1160));
+        node.setViewIdResourceName(target + ":id/control123");
+        node.setCheckable(true);
+        node.setChecked(true);
+        InteractionControlProbe probe = new InteractionControlProbe(target, new Rect(0, 0, 1000, 2000));
+        try {
+            probe.observe(node, node.getContentDescription(), "不应分享的状态");
+            assertTrue(probe.describe().contains("control123 x=88 y=53 w=20 h=10"));
+            assertTrue(probe.describe().contains("click=1 enabled=1 checked=on"));
+            assertFalse(probe.describe().contains("不应分享"));
+
+            node.setViewIdResourceName("another.app:id/unrelated");
+            probe.observe(node, node.getContentDescription(), null);
+            assertFalse(probe.describe().contains("unrelated"));
+        } finally {
+            ContentScanner.recycle(node);
+        }
+    }
+
     private static AccessibilityNodeInfo control(String target, String description, int action, String actionLabel) {
         AccessibilityNodeInfo node = AccessibilityNodeInfo.obtain();
         node.setPackageName(target);

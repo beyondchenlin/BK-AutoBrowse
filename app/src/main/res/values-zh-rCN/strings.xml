@@ -308,6 +308,10 @@
     <string name="probe_enable">授权只读检查</string>
     <string name="probe_target">待检查平台</string>
     <string name="probe_arm">开始检查</string>
+    <string name="probe_interaction_controls">检查抖音互动控件</string>
+    <string name="probe_interaction_controls_consent">确认后在 45 秒内手动切回抖音的公开视频播放页。BK 只采样一次，记录控件 ID、相对位置和状态，不采集正文、输入内容或截图。结果留在本机，只有你点「复制控件诊断」才会写入剪贴板。</string>
+    <string name="probe_copy_interaction_controls">复制控件诊断</string>
+    <string name="probe_interaction_controls_copied">控件诊断已复制</string>
     <string name="probe_selftest">运行本应用模拟页自检</string>
     <string name="probe_refresh">刷新结果</string>
     <string name="probe_export">本人归类并复制待审核样本</string>

@@ -5,7 +5,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Locale;
 
-/** Bounded structural summary. Never stores page strings, resource IDs or coordinates. */
+/** Bounded structural summary with optional test-only control metadata. */
 final class PageStructure {
     static final int MAX_NODES = 160;
     static final int MAX_DEPTH = 10;
@@ -20,10 +20,11 @@ final class PageStructure {
     final boolean partial;
     final String fingerprint;
     final PublicPageObservation observation;
+    final String interactionControls;
 
     PageStructure(String target, String version, boolean synthetic, int nodes,
                   int editable, int scrollable, boolean partial, String fingerprint,
-                  PublicPageObservation observation) {
+                  PublicPageObservation observation, String interactionControls) {
         this.target = target;
         this.version = version;
         this.synthetic = synthetic;
@@ -33,6 +34,7 @@ final class PageStructure {
         this.partial = partial;
         this.fingerprint = fingerprint;
         this.observation = observation;
+        this.interactionControls = interactionControls;
     }
 
     static final class Builder {
@@ -87,14 +89,21 @@ final class PageStructure {
         }
 
         PageStructure build(String target, String version, boolean synthetic) {
+            return build(target, version, synthetic, "");
+        }
+
+        PageStructure build(String target, String version, boolean synthetic, String interactionControls) {
             if (nodes == 0 || target == null || version == null || version.isEmpty()) {
                 return null;
             }
             if (editable > 0) {
                 semantic.block();
             }
+            PublicPageObservation observation = semantic.finish(partial);
+            String controls = !partial && observation.page != PublicPageObservation.Page.NON_VIDEO
+                    ? interactionControls : "";
             return new PageStructure(target, version, synthetic, nodes, editable, scrollable,
-                    partial, digest(shape.toString()), semantic.finish(partial));
+                    partial, digest(shape.toString()), observation, controls);
         }
     }
 

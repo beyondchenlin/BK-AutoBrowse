@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
 import android.hardware.HardwareBuffer;
 import android.os.Build;
 import android.os.PowerManager;
@@ -273,15 +274,22 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
             if (!walk(root, 0, request.target, builder)) {
                 return null;
             }
+            InteractionControlProbe controls = null;
             // Structural safety pass precedes the action-label pass. Never read editable fields
             // or arbitrary page/body text. No raw action strings are retained or exported.
             if (builder.mayReadActionDescriptions()) {
-                inspectActionDescriptions(root, 0, request.target, builder, new int[]{0});
+                if (request.inspectInteractionControls) {
+                    Rect windowBounds = new Rect();
+                    root.getBoundsInScreen(windowBounds);
+                    controls = new InteractionControlProbe(request.target, windowBounds);
+                }
+                inspectActionDescriptions(root, 0, request.target, builder, new int[]{0}, controls);
             }
             if (!power.isInteractive() || keyguard.isKeyguardLocked()) {
                 return null;
             }
-            return builder.build(request.target, Platform.installedVersion(this, request.target), request.synthetic);
+            return builder.build(request.target, Platform.installedVersion(this, request.target),
+                    request.synthetic, controls == null ? "" : controls.describe());
         } finally {
             if (window != null) {
                 recycleWindow(window);
@@ -337,7 +345,7 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
 
     @SuppressWarnings("deprecation")
     private static void inspectActionDescriptions(AccessibilityNodeInfo node, int depth,
-                                                  String target, PageStructure.Builder builder, int[] visited) {
+            String target, PageStructure.Builder builder, int[] visited, InteractionControlProbe controls) {
         if (depth > PageStructure.MAX_DEPTH || ++visited[0] > PageStructure.MAX_NODES) {
             builder.incomplete();
             return;
@@ -351,11 +359,15 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
             return;
         }
         // Only short semantic labels on accessible controls. No getText(), no caption scraping.
-        if (node.isClickable() || node.isCheckable()) {
+        if (node.isClickable() || node.isCheckable() || controls != null
+                && node.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)) {
             CharSequence description = node.getContentDescription();
             CharSequence state = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
                     ? node.getStateDescription() : null;
             builder.observeControl(description, state);
+            if (controls != null) {
+                controls.observe(node, description, state);
+            }
         }
         int children = node.getChildCount();
         if (children > PageStructure.MAX_CHILDREN) {
@@ -369,7 +381,7 @@ public final class ReadOnlyPageProbeService extends AccessibilityService {
                 continue;
             }
             try {
-                inspectActionDescriptions(child, depth + 1, target, builder, visited);
+                inspectActionDescriptions(child, depth + 1, target, builder, visited, controls);
             } finally {
                 ContentScanner.recycle(child);
             }

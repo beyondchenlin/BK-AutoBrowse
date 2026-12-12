@@ -13,11 +13,14 @@ final class PageProbeState {
         final String target;
         final String requiredClass;
         final boolean synthetic;
+        final boolean inspectInteractionControls;
         final long deadline;
-        Request(String target, String requiredClass, boolean synthetic, long deadline) {
+        Request(String target, String requiredClass, boolean synthetic, boolean inspectInteractionControls,
+                long deadline) {
             this.target = target;
             this.requiredClass = requiredClass;
             this.synthetic = synthetic;
+            this.inspectInteractionControls = inspectInteractionControls;
             this.deadline = deadline;
         }
     }
@@ -61,7 +64,14 @@ final class PageProbeState {
     }
 
     synchronized boolean arm(String target, String ownPackage, long now) {
+        return arm(target, ownPackage, now, false);
+    }
+
+    synchronized boolean arm(String target, String ownPackage, long now, boolean inspectInteractionControls) {
         if (!connected || target == null || ownPackage == null || now < 0) {
+            return false;
+        }
+        if (inspectInteractionControls && (!BuildConfig.DEBUG || !Platform.DOUYIN.packageName.equals(target))) {
             return false;
         }
         expire(now);
@@ -75,7 +85,7 @@ final class PageProbeState {
         }
         clearStructure();
         request = new Request(target, synthetic ? PageProbeDemoActivity.class.getName() : "",
-                synthetic, now + REQUEST_MS);
+                synthetic, inspectInteractionControls, now + REQUEST_MS);
         status = Status.ARMED;
         return true;
     }

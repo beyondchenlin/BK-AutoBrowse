@@ -45,6 +45,8 @@ final class PageProbePage {
     private final Button useOcrTextButton;
     private final TextView serviceState;
     private final TextView captureState;
+    private final Button inspectInteractions;
+    private final Button copyInteractions;
     private final TextView detail;
     private final Button arm;
     private final Button selfTest;
@@ -84,6 +86,11 @@ final class PageProbePage {
             }
         });
         action.addView(arm, ui.matchWrap(12));
+        inspectInteractions = ui.secondaryButton(R.string.probe_interaction_controls);
+        inspectInteractions.setMinHeight(ui.dp(48));
+        inspectInteractions.setOnClickListener(v -> confirmInteractionInspection());
+        UiKit.setVisible(inspectInteractions, BuildConfig.DEBUG);
+        action.addView(inspectInteractions, ui.matchWrap(8));
         screenshotButton = ui.secondaryButton(R.string.probe_screenshot);
         screenshotButton.setMinHeight(ui.dp(48));
         screenshotButton.setOnClickListener(v -> {
@@ -105,6 +112,10 @@ final class PageProbePage {
         likeValue.setId(R.id.probe_like_result);
         favoriteValue = addResult(result, R.string.clean_favorite);
         result.addView(ui.hint(R.string.clean_snapshot_note), ui.matchWrap(8));
+        copyInteractions = ui.secondaryButton(R.string.probe_copy_interaction_controls);
+        copyInteractions.setMinHeight(ui.dp(48));
+        copyInteractions.setOnClickListener(v -> copyInteractionInspection());
+        result.addView(copyInteractions, ui.matchWrap(8));
         screenshotState = ui.text(R.string.probe_screenshot_idle, 13, R.color.text_secondary);
         screenshotState.setId(R.id.probe_screenshot_state);
         result.addView(screenshotState, ui.matchWrap(10));
@@ -167,6 +178,37 @@ final class PageProbePage {
         UiKit.setVisible(advanced, false);
         target.setOnSelectionChanged(this::clear);
         refresh();
+    }
+
+    private void confirmInteractionInspection() {
+        new AlertDialog.Builder(activity)
+                .setTitle(R.string.probe_interaction_controls)
+                .setMessage(R.string.probe_interaction_controls_consent)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.probe_confirm, (dialog, which) -> {
+                    selectPlatform(Platform.DOUYIN.packageName);
+                    if (!state.arm(Platform.DOUYIN.packageName, activity.getPackageName(),
+                            SystemClock.elapsedRealtime(), true)) {
+                        host.toast(R.string.probe_disconnected, true);
+                        return;
+                    }
+                    refresh();
+                    host.toast(R.string.probe_switch_hint, true);
+                }).show();
+    }
+
+    private void copyInteractionInspection() {
+        PageStructure result = state.result(SystemClock.elapsedRealtime());
+        ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
+        if (result == null || result.interactionControls.isEmpty() || clipboard == null) {
+            host.toast(R.string.probe_export_unavailable, true);
+            return;
+        }
+        String report = "抖音 " + result.version + " · Android API " + Build.VERSION.SDK_INT
+                + "\n" + result.interactionControls;
+        clipboard.setPrimaryClip(ClipData.newPlainText(activity.getString(R.string.probe_copy_interaction_controls),
+                report));
+        host.toast(R.string.probe_interaction_controls_copied, true);
     }
 
     void selectPlatform(String packageName) {
@@ -387,6 +429,9 @@ final class PageProbePage {
         likeValue.setText(value(observation.like));
         favoriteValue.setText(value(observation.favorite));
         boolean active = status == PageProbeState.Status.ARMED || status == PageProbeState.Status.CAPTURING;
+        UiKit.setVisible(copyInteractions,
+                BuildConfig.DEBUG && result != null && !result.interactionControls.isEmpty());
+        ui.setEnabledLook(inspectInteractions, connected && !active);
         UiKit.setVisible(settings, !connected);
         arm.setText(active ? R.string.clean_cancel_check : R.string.probe_arm);
         ui.setEnabledLook(arm, connected);

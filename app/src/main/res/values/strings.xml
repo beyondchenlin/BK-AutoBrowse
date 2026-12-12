@@ -308,6 +308,10 @@
     <string name="probe_enable">Authorize read-only check</string>
     <string name="probe_target">Platform to inspect</string>
     <string name="probe_arm">Start inspection</string>
+    <string name="probe_interaction_controls">Inspect Douyin controls</string>
+    <string name="probe_interaction_controls_consent">After confirming, switch manually to a public video in Douyin within 45 seconds. This one-time inspection collects control IDs, relative positions and states. It skips page text, field values and screenshots. The result stays on this device and goes to your clipboard only when you choose Copy control diagnostics.</string>
+    <string name="probe_copy_interaction_controls">Copy control diagnostics</string>
+    <string name="probe_interaction_controls_copied">Control diagnostics copied</string>
     <string name="probe_selftest">Run own-app sample self-test</string>
     <string name="probe_refresh">Refresh result</string>
     <string name="probe_export">Label and copy one record for review</string>

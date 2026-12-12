@@ -4,7 +4,7 @@
     tools:targetApi="30"
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagRetrieveInteractiveWindows"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagReportViewIds"
     android:packageNames="com.ss.android.ugc.aweme,com.smile.gifmaker,tv.danmaku.bili,com.xingin.xhs"
     android:canPerformGestures="false"
     android:canTakeScreenshot="true"

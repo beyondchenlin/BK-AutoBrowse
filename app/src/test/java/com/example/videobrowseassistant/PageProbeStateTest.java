@@ -53,6 +53,23 @@ public class PageProbeStateTest {
     }
 
     @Test
+    public void controlInspectionRequiresExplicitOptInAndIsLimitedToDouyin() {
+        PageProbeState state = new PageProbeState();
+        state.connect();
+        assertFalse(state.arm(Platform.KUAISHOU.packageName, OWN, 0, true));
+        assertEquals(BuildConfig.DEBUG, state.arm(TARGET, OWN, 0, true));
+        if (BuildConfig.DEBUG) {
+            PageProbeState.Request request = state.take(TARGET, "Player", 1);
+            assertNotNull(request);
+            assertTrue(request.inspectInteractionControls);
+            assertNull(state.take(TARGET, "Player", 2));
+            state.clear();
+        }
+        assertTrue(state.arm(TARGET, OWN, 3));
+        assertFalse(state.take(TARGET, "Player", 4).inspectInteractionControls);
+    }
+
+    @Test
     public void expiredRequestCannotBeConsumedOrFinished() {
         PageProbeState state = new PageProbeState();
         state.connect();
