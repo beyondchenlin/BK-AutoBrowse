@@ -115,7 +115,7 @@ final class PageProbePage {
         result.addView(screenshotPreview, ui.matchWrap(8));
         UiKit.setVisible(screenshotPreview, false);
         ocrButton = ui.secondaryButton(R.string.probe_ocr_run);
-        ocrButton.setMinHeight(ui.dp(44));
+        ocrButton.setMinHeight(ui.dp(48));
         ocrButton.setOnClickListener(v -> runScreenshotOcr());
         result.addView(ocrButton, ui.matchWrap(8));
         ocrResult = ui.text(R.string.probe_ocr_idle, 13, R.color.text_secondary);
@@ -123,7 +123,7 @@ final class PageProbePage {
         ocrResult.setMaxLines(10);
         result.addView(ocrResult, ui.matchWrap(8));
         useOcrTextButton = ui.secondaryButton(R.string.probe_ocr_use_context);
-        useOcrTextButton.setMinHeight(ui.dp(44));
+        useOcrTextButton.setMinHeight(ui.dp(48));
         useOcrTextButton.setOnClickListener(v -> useOcrTextForComment());
         result.addView(useOcrTextButton, ui.matchWrap(8));
         card.addView(result, ui.matchWrap(12));

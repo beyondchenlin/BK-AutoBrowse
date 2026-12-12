@@ -93,7 +93,7 @@ final class RuntimePage {
         notificationState = ui.hint(R.string.status_checking);
         card.addView(notificationState, ui.matchWrap(4));
         notificationButton = ui.secondaryButton(R.string.action_enable_notifications);
-        notificationButton.setMinHeight(ui.dp(44));
+        notificationButton.setMinHeight(ui.dp(48));
         notificationButton.setOnClickListener(v -> host.requestNotificationAccess());
         card.addView(notificationButton, ui.matchWrap(8));
         Button check = ui.secondaryButton(R.string.clean_check);
@@ -144,13 +144,13 @@ final class RuntimePage {
 
         LinearLayout actions = ui.row();
         Button copy = ui.secondaryButton(R.string.action_copy_diagnostics);
-        copy.setMinHeight(ui.dp(44));
+        copy.setMinHeight(ui.dp(48));
         copy.setOnClickListener(v -> confirmCopyDiagnostics());
         LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(0, ui.dp(44), 1f);
         copyParams.rightMargin = ui.dp(8);
         actions.addView(copy, copyParams);
         Button clear = ui.secondaryButton(R.string.action_clear_diagnostics);
-        clear.setMinHeight(ui.dp(44));
+        clear.setMinHeight(ui.dp(48));
         clear.setOnClickListener(v -> {
             Diagnostics.clear(activity);
             refreshDiagnostics();

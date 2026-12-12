@@ -260,6 +260,10 @@
     <string name="review_platform">研究平台</string>
     <string name="review_open_platform">打开平台</string>
     <string name="preview_automatic_pending">自动浏览待验收</string>
+    <string name="browse_accessibility_consent_title">允许浏览助手使用无障碍服务？</string>
+    <string name="browse_accessibility_consent_message">你启动浏览任务后，BK 会读取当前应用和无障碍控件信息，用于切换应用和上滑。测试版的互动开关还可让 BK 点赞、收藏或发送评论。控件信息在本机处理。单独开启内容定向后，BK 会读取页面的无障碍文字。单独开启模型网关后，任务卡住时可能把当前屏幕截图发给你配置的网关。你可以在 BK 停止任务，也可以在 Android 设置里关闭服务。</string>
+    <string name="browse_accessibility_consent_accept">同意并继续</string>
+    <string name="browse_accessibility_consent_required">请先在 BK 确认无障碍服务用途</string>
     <string name="review_note_label">当前内容</string>
     <string name="review_note_hint">分享内容或填写笔记</string>
     <string name="review_topic_label">关键词</string>

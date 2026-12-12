@@ -8,6 +8,7 @@ package com.example.videobrowseassistant;
  * stay next to their feature classes; this class only owns the keys that cross components.</p>
  */
 final class SessionKeys {
+    static final String ACCESSIBILITY_CONSENT = "browse_accessibility_consent";
     static final String PREFS = "session_preferences";
 
     // User configuration for the next session.

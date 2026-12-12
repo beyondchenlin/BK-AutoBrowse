@@ -2,7 +2,6 @@ package com.example.videobrowseassistant;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
@@ -46,14 +45,16 @@ public class PreviewPlatformPolicyTest {
     }
 
     @Test
-    public void phaseOnePlatformsAreExecutableForInternalTestWithoutReleaseApproval() {
+    public void phaseOnePlatformsAreExecutableOnlyInTheDebugBuild() {
         for (Platform platform : PreviewPlatformPolicy.researchPlatforms()) {
             assertEquals(PreviewPlatformPolicy.Readiness.UNVERIFIED,
                     PreviewPlatformPolicy.readiness(platform.packageName));
             assertFalse(PreviewPlatformPolicy.isAutomaticPageApproved(platform.packageName));
-            assertTrue(PreviewPlatformPolicy.isInternalTestExecutable(platform.packageName));
+            assertEquals(BuildConfig.DEBUG, PreviewPlatformPolicy.isInternalTestExecutable(platform.packageName));
+            assertEquals(BuildConfig.DEBUG, EngagementPolicy.allowsAutomatedAction(platform.packageName,
+                    "com.bk.autobrowse", EngagementPolicy.Action.COMMENT_SEND, true, 0, 1));
         }
-        assertTrue(PreviewPlatformPolicy.isInternalTestTaskExecutable(Arrays.asList(
+        assertEquals(BuildConfig.DEBUG, PreviewPlatformPolicy.isInternalTestTaskExecutable(Arrays.asList(
                 "com.ss.android.ugc.aweme", "com.smile.gifmaker",
                 "tv.danmaku.bili", "com.xingin.xhs")));
         assertFalse(PreviewPlatformPolicy.isInternalTestExecutable("com.tencent.mm"));

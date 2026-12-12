@@ -238,6 +238,25 @@ public class PlatformEntryTest {
     }
 
     @Test
+    public void serviceRejectsStoredSessionWithoutAccessibilityConsent() {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        try {
+            SharedPreferences preferences = service.getSharedPreferences(SessionKeys.PREFS, Context.MODE_PRIVATE);
+            preferences.edit().remove(SessionKeys.ACCESSIBILITY_CONSENT).apply();
+            service.onServiceConnected();
+            SessionStore.start(preferences, List.of(Platform.DOUYIN.packageName), 5,
+                    System.currentTimeMillis(), ContentTargeting.Config.disabled(), "");
+            service.onSessionCommand(SessionCommands.Command.SESSION_STARTED);
+            assertFalse(SessionStore.isRunning(preferences));
+            assertEquals(service.getString(R.string.browse_accessibility_consent_required),
+                    preferences.getString(SessionKeys.SESSION_SUMMARY, ""));
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @Test
     public void unlimitedBatchStillRunsAfterThirtyMinutesAndManualStopReleasesWakeLock() {
         assertBatchTimeLimit(false);
     }
@@ -334,7 +353,8 @@ public class PlatformEntryTest {
         SharedPreferences preferences = service.getSharedPreferences(SessionKeys.PREFS, Context.MODE_PRIVATE);
         SessionStore.start(preferences, List.of(target), quota, System.currentTimeMillis(),
                 ContentTargeting.Config.disabled(), "");
-        preferences.edit().putInt(SessionKeys.ACTIVE_TASK_VIDEO_COUNT, completed)
+        preferences.edit().putBoolean(SessionKeys.ACCESSIBILITY_CONSENT, true)
+                .putInt(SessionKeys.ACTIVE_TASK_VIDEO_COUNT, completed)
                 .putInt(EngagementPlan.KEY_COMPLETED_VIDEOS, completed).apply();
         service.onSessionCommand(SessionCommands.Command.SESSION_STARTED);
     }

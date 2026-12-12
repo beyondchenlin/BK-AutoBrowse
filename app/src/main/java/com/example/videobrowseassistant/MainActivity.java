@@ -625,6 +625,10 @@ public class MainActivity extends Activity implements PageHost {
 
     @Override
     public void openAccessibilitySettings() {
+        if (!preferences.getBoolean(SessionKeys.ACCESSIBILITY_CONSENT, false)) {
+            showAccessibilityDisclosure(this::openAccessibilitySettings);
+            return;
+        }
         String registrationIssue = StatusCards.registrationIssue(this);
         if (registrationIssue != null) {
             Diagnostics.error(this, "无法引导开启无障碍服务：" + registrationIssue);
@@ -639,6 +643,18 @@ public class MainActivity extends Activity implements PageHost {
             Diagnostics.error(this, "无法打开系统无障碍设置：" + exception.getClass().getSimpleName() + "。");
             toast(R.string.toast_open_accessibility_failed, true);
         }
+    }
+
+    private void showAccessibilityDisclosure(Runnable onConsent) {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.browse_accessibility_consent_title)
+                .setMessage(R.string.browse_accessibility_consent_message)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.browse_accessibility_consent_accept, (dialog, which) -> {
+                    preferences.edit().putBoolean(SessionKeys.ACCESSIBILITY_CONSENT, true).apply();
+                    onConsent.run();
+                })
+                .show();
     }
 
     @Override
@@ -747,6 +763,10 @@ public class MainActivity extends Activity implements PageHost {
             Diagnostics.error(this, "无法启动会话：无障碍服务未开启。");
             toast(R.string.toast_enable_service_first, true);
             openAccessibilitySettings();
+            return;
+        }
+        if (!preferences.getBoolean(SessionKeys.ACCESSIBILITY_CONSENT, false)) {
+            showAccessibilityDisclosure(() -> startSession(allowPermissionPrompt));
             return;
         }
         if (!SessionCommands.isConnected()) {

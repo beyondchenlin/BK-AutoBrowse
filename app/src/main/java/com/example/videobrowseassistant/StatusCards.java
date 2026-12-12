@@ -57,7 +57,7 @@ final class StatusCards {
         header.addView(copy, ui.weighted());
         enableButton = ui.secondaryButton(R.string.action_enable_service);
         enableButton.setMinWidth(ui.dp(88));
-        enableButton.setMinHeight(ui.dp(42));
+        enableButton.setMinHeight(ui.dp(48));
         enableButton.setOnClickListener(v -> host.openAccessibilitySettings());
         header.addView(enableButton, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, ui.dp(42)));
@@ -66,7 +66,7 @@ final class StatusCards {
         serviceGuide.setLineSpacing(0f, 1.15f);
         card.addView(serviceGuide, ui.matchWrap(10));
         appDetailsButton = ui.secondaryButton(R.string.action_open_app_details);
-        appDetailsButton.setMinHeight(ui.dp(44));
+        appDetailsButton.setMinHeight(ui.dp(48));
         appDetailsButton.setOnClickListener(v -> host.openAppDetailsSettings());
         card.addView(appDetailsButton, ui.matchWrap(10));
         return card;
@@ -90,13 +90,13 @@ final class StatusCards {
         notificationWarning.setLineSpacing(0f, 1.12f);
         card.addView(notificationWarning, ui.matchWrap(12));
         notificationButton = ui.secondaryButton(R.string.action_enable_notifications);
-        notificationButton.setMinHeight(ui.dp(44));
+        notificationButton.setMinHeight(ui.dp(48));
         notificationButton.setOnClickListener(v -> host.requestNotificationAccess());
         card.addView(notificationButton, ui.matchWrap(8));
 
         pauseButton = ui.secondaryButton(R.string.action_pause_browsing);
         pauseButton.setId(R.id.session_pause_resume);
-        pauseButton.setMinHeight(ui.dp(46));
+        pauseButton.setMinHeight(ui.dp(48));
         pauseButton.setOnClickListener(v -> {
             if (!SessionStore.isRunning(host.preferences())) {
                 return;
@@ -108,7 +108,7 @@ final class StatusCards {
         });
         card.addView(pauseButton, ui.matchWrap(12));
         Button stopButton = ui.secondaryButton(R.string.action_stop_session);
-        stopButton.setMinHeight(ui.dp(46));
+        stopButton.setMinHeight(ui.dp(48));
         stopButton.setOnClickListener(v -> host.stopSession());
         card.addView(stopButton, ui.matchWrap(18));
         return card;

@@ -12,7 +12,11 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+
+import java.util.ArrayList;
+import java.util.List;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34)
@@ -68,6 +72,58 @@ public class EngagementActionsTest {
         } finally {
             scan.recycleOwned();
             ContentScanner.recycle(node);
+        }
+    }
+
+    @Test
+    public void labeledNodeMustAdvertiseClickForItself() {
+        String target = Platform.REDNOTE.packageName;
+        AccessibilityNodeInfo node = control(target, "未点赞", AccessibilityNodeInfo.ACTION_LONG_CLICK, "打开菜单");
+        node.setClickable(true);
+        EngagementActions.Scan scan = EngagementActions.scan(node, target, new AccessibilityReadBudget());
+        try {
+            assertEquals(1, scan.likeMatches);
+            assertNull(scan.likeNode);
+        } finally {
+            scan.recycleOwned();
+            ContentScanner.recycle(node);
+        }
+    }
+
+    @Test
+    public void clickLabelForOpeningNoteDoesNotUseTheLikeDescription() {
+        String target = Platform.REDNOTE.packageName;
+        AccessibilityNodeInfo node = control(target, "未点赞", AccessibilityNodeInfo.ACTION_CLICK, "打开笔记");
+        EngagementActions.Scan scan = EngagementActions.scan(node, target, new AccessibilityReadBudget());
+        try {
+            assertEquals(1, scan.likeMatches);
+            assertNull(scan.likeNode);
+        } finally {
+            scan.recycleOwned();
+            ContentScanner.recycle(node);
+        }
+    }
+
+    @Test
+    public void commentFillOnlySetsTextOnAnEmptyEditorWithTheAdvertisedAction() {
+        AccessibilityNodeInfo editor = AccessibilityNodeInfo.obtain();
+        editor.setEnabled(true);
+        editor.setVisibleToUser(true);
+        editor.setEditable(true);
+        List<Integer> actions = new ArrayList<>();
+        Shadows.shadowOf(editor).setOnPerformActionListener((action, arguments) -> actions.add(action));
+        try {
+            assertFalse(EngagementActions.fillEditable(editor, "测试评论"));
+            editor.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT);
+            editor.setText("用户原来的草稿");
+            assertFalse(EngagementActions.fillEditable(editor, "测试评论"));
+            assertTrue(actions.isEmpty());
+            editor.setText("写评论");
+            editor.setShowingHintText(true);
+            assertTrue(EngagementActions.fillEditable(editor, "测试评论"));
+            assertEquals(List.of(AccessibilityNodeInfo.ACTION_SET_TEXT), actions);
+        } finally {
+            ContentScanner.recycle(editor);
         }
     }
 

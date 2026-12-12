@@ -39,7 +39,7 @@ final class PreviewPlatformPolicy {
      * WeChat, Channels and any other package stay refused.
      */
     static boolean isInternalTestExecutable(String packageName) {
-        if (packageName == null) {
+        if (!BuildConfig.DEBUG || packageName == null) {
             return false;
         }
         for (Platform platform : researchPlatforms()) {

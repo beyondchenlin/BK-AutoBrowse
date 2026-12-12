@@ -3,6 +3,7 @@ package com.example.videobrowseassistant;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.util.ArrayDeque;
@@ -78,6 +79,7 @@ final class EngagementActions {
         int screenWidth = screen.width();
         int screenHeight = screen.height();
         Rect bounds = new Rect();
+        int windowId = root.getWindowId();
         Deque<AccessibilityNodeInfo> pending = new ArrayDeque<>();
         // Root is owned by the caller; children we obtain must be recycled or kept in Scan.
         pending.add(AccessibilityNodeInfo.obtain(root));
@@ -86,7 +88,7 @@ final class EngagementActions {
             AccessibilityNodeInfo node = pending.removeFirst();
             visited++;
             try {
-                if (node.getPackageName() == null
+                if (node.getWindowId() != windowId || node.getPackageName() == null
                         || !expectedPackage.equals(node.getPackageName().toString())) {
                     continue;
                 }
@@ -109,7 +111,7 @@ final class EngagementActions {
                 if (!node.isEditable() && !node.isPassword() && !BottomChromePolicy.isForbiddenEngagementTarget(
                         bounds.left, bounds.top, bounds.right, bounds.bottom,
                         screenWidth, screenHeight, labelText)) {
-                    inspectControl(scan, node, description, expectedPackage, budget);
+                    inspectControl(scan, node, description);
                 }
                 int childCount = node.getChildCount();
                 int children = Math.min(childCount, PageStructure.MAX_CHILDREN);
@@ -120,6 +122,8 @@ final class EngagementActions {
                     AccessibilityNodeInfo child = node.getChild(index);
                     if (child != null) {
                         pending.addLast(child);
+                    } else {
+                        scan.partial = true;
                     }
                 }
                 scan.partial |= index < childCount;
@@ -134,8 +138,7 @@ final class EngagementActions {
         return scan;
     }
 
-    private static void inspectControl(Scan scan, AccessibilityNodeInfo node, CharSequence description,
-                                       String expectedPackage, AccessibilityReadBudget budget) {
+    private static void inspectControl(Scan scan, AccessibilityNodeInfo node, CharSequence description) {
         AccessibilityNodeInfo.AccessibilityAction click = standardClick(node);
         CharSequence actionLabel = click == null ? null : click.getLabel();
         if (click != null || node.isClickable()) {
@@ -155,7 +158,9 @@ final class EngagementActions {
         if (control.kind == EngagementLabels.Kind.NONE) {
             control = EngagementLabels.classify(node.getText(), state);
         }
-        control = EngagementLabels.agree(control, EngagementLabels.classify(actionLabel, state));
+        EngagementLabels.Control clickControl = EngagementLabels.classify(actionLabel, state);
+        control = EngagementLabels.agree(control, clickControl);
+        boolean clickMatches = click != null && (TextUtils.isEmpty(actionLabel) || clickControl.kind == control.kind);
         if (node.isCheckable() && (control.kind == EngagementLabels.Kind.LIKE
                 || control.kind == EngagementLabels.Kind.FAVORITE)) {
             EngagementLabels.State checked = node.isChecked() ? EngagementLabels.State.ON : EngagementLabels.State.OFF;
@@ -170,26 +175,24 @@ final class EngagementActions {
                 ContentScanner.recycle(scan.likeNode);
                 scan.like = scan.likeMatches == 1 ? control
                         : new EngagementLabels.Control(EngagementLabels.Kind.NONE, EngagementLabels.State.UNKNOWN);
-                scan.likeNode = scan.likeMatches == 1 ? clickableAncestor(node, expectedPackage, budget) : null;
+                scan.likeNode = clickableCopy(node, clickMatches, scan.likeMatches);
                 break;
             case FAVORITE:
                 scan.favoriteMatches++;
                 ContentScanner.recycle(scan.favoriteNode);
                 scan.favorite = scan.favoriteMatches == 1 ? control
                         : new EngagementLabels.Control(EngagementLabels.Kind.NONE, EngagementLabels.State.UNKNOWN);
-                scan.favoriteNode = scan.favoriteMatches == 1 ? clickableAncestor(node, expectedPackage, budget) : null;
+                scan.favoriteNode = clickableCopy(node, clickMatches, scan.favoriteMatches);
                 break;
             case COMMENT_OPEN:
                 scan.commentOpenMatches++;
                 ContentScanner.recycle(scan.commentOpenNode);
-                scan.commentOpenNode = scan.commentOpenMatches == 1
-                        ? clickableAncestor(node, expectedPackage, budget) : null;
+                scan.commentOpenNode = clickableCopy(node, clickMatches, scan.commentOpenMatches);
                 break;
             case COMMENT_SEND:
                 scan.commentSendMatches++;
                 ContentScanner.recycle(scan.commentSendNode);
-                scan.commentSendNode = scan.commentSendMatches == 1
-                        ? clickableAncestor(node, expectedPackage, budget) : null;
+                scan.commentSendNode = clickableCopy(node, clickMatches, scan.commentSendMatches);
                 break;
             default:
                 break;
@@ -201,12 +204,11 @@ final class EngagementActions {
     }
 
     static boolean fillEditable(AccessibilityNodeInfo editable, String draft) {
-        if (editable == null || draft == null || draft.isEmpty()) {
+        if (editable == null || !editable.isVisibleToUser() || !editable.isEditable()
+                || !editable.isEnabled() || editable.isPassword() || TextUtils.isEmpty(draft)
+                || (!editable.isShowingHintText() && !TextUtils.isEmpty(editable.getText()))
+                || !editable.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT)) {
             return false;
-        }
-        if (!editable.isFocused()) {
-            editable.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
-            editable.performAction(AccessibilityNodeInfo.ACTION_CLICK);
         }
         Bundle arguments = new Bundle();
         arguments.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, draft);
@@ -234,22 +236,8 @@ final class EngagementActions {
         return null;
     }
 
-    private static AccessibilityNodeInfo clickableAncestor(
-            AccessibilityNodeInfo node, String expectedPackage, AccessibilityReadBudget budget) {
-        AccessibilityNodeInfo current = AccessibilityNodeInfo.obtain(node);
-        for (int depth = 0; depth < 5 && current != null && budget.hasTime(); depth++) {
-            if (!CommentWorkflow.isPackageRoot(current, expectedPackage)) {
-                break;
-            }
-            if (current.isEnabled() && current.isVisibleToUser()
-                    && (current.isClickable() || current.isCheckable() || standardClick(current) != null)) {
-                return current;
-            }
-            AccessibilityNodeInfo parent = current.getParent();
-            ContentScanner.recycle(current);
-            current = parent;
-        }
-        ContentScanner.recycle(current);
-        return null;
+    private static AccessibilityNodeInfo clickableCopy(AccessibilityNodeInfo node, boolean clickMatches, int matches) {
+        // A child label does not establish the purpose of a clickable parent or whole card.
+        return matches == 1 && clickMatches && node.isEnabled() ? AccessibilityNodeInfo.obtain(node) : null;
     }
 }

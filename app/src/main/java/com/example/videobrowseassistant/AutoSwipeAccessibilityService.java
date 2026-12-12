@@ -110,8 +110,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private boolean foregroundLaunchTried;
     /** One Xiaohongshu home-scheme try after the launcher-style retry still did not arrive. */
     private boolean xhsSchemeLaunchTried;
-    /** Associated-start allow is clicked at most once per launch wait. */
-    private boolean associatedLaunchPromptClicked;
+    /** Report a system launch confirmation at most once per launch wait. */
+    private boolean associatedLaunchConsentReported;
     private int listScrollsWithoutCard;
     private int listReturnAttempts;
     /** True only after this service started a return from a list-opened detail. */
@@ -362,6 +362,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
      * Builds the runner only after an explicit user-started session command.
      */
     private boolean startFromPreferences(boolean reconnect) {
+        if (!preferences.getBoolean(SessionKeys.ACCESSIBILITY_CONSENT, false)) {
+            stopSession(getString(R.string.browse_accessibility_consent_required), false, true);
+            return false;
+        }
         if (!screenReady()) {
             stopSession(getString(R.string.summary_screen_locked), false, true);
             return false;
@@ -1038,7 +1042,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         pendingLaunchPackage = "";
         foregroundLaunchTried = false;
         xhsSchemeLaunchTried = false;
-        associatedLaunchPromptClicked = false;
+        associatedLaunchConsentReported = false;
     }
 
     private void scheduleTargetEntryTimeout(String packageName) {
@@ -1060,11 +1064,12 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (!isWaitingForTarget(packageName)) {
             return false;
         }
-        if (maybeClickCloneChooser() || maybeClickAssociatedLaunchPrompt()) {
+        if (maybeClickCloneChooser()) {
             scheduleTargetEntryProbes();
             return true;
         }
         if (!isTargetApplicationWindowPresent()) {
+            reportAssociatedLaunchPrompt();
             return false;
         }
         if (!listExitRecoveryLaunched && runner.consumeClearTaskOnNextLaunch()) {
@@ -1423,6 +1428,12 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             if (!budget.hasTime()) {
                 Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
                         + " 互动控件检查超时，跳过本条互动并继续上滑流程（" + scan.diagnosticCounts() + "）。");
+                finishEngagementAndSwipe();
+                return;
+            }
+            if (scan.partial) {
+                Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
+                        + " 互动控件读取不完整，跳过本条互动（" + scan.diagnosticCounts() + "）。");
                 finishEngagementAndSwipe();
                 return;
             }
@@ -2358,33 +2369,21 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         handler.removeCallbacks(targetEntryProbe);
     }
 
-    /** @return true when an associated-start "allow open" button was clicked */
-    private boolean maybeClickAssociatedLaunchPrompt() {
-        if (runner == null || targetInForeground || associatedLaunchPromptClicked
-                || !SessionStore.isRunning(preferences)
-                || InteractionSession.isPaused(preferences)
-                || pendingLaunchPackage.isEmpty()
-                || !pendingLaunchPackage.equals(runner.targetPackage())) {
-            return false;
+    /** System confirmation remains a user action; normal launch retries are still available. */
+    private void reportAssociatedLaunchPrompt() {
+        if (associatedLaunchConsentReported) {
+            return;
         }
         String packageName = runner.targetPackage();
         AccessibilityNodeInfo allow = AssociatedLaunchPromptActions.findAllowButton(
                 interactiveWindows(), packageName, getPackageName(), Platform.labelFor(packageName));
         if (allow == null) {
-            return false;
+            return;
         }
-        try {
-            if (!EngagementActions.click(allow)) {
-                return false;
-            }
-            associatedLaunchPromptClicked = true;
-            Diagnostics.info(this, "系统询问是否允许打开 "
-                    + Platform.labelFor(packageName) + "，已点允许，暂不跳过。");
-            scheduleTargetEntryTimeout(packageName);
-            return true;
-        } finally {
-            ContentScanner.recycle(allow);
-        }
+        ContentScanner.recycle(allow);
+        associatedLaunchConsentReported = true;
+        Diagnostics.info(this, "系统询问是否允许打开 "
+                + Platform.labelFor(packageName) + "，等待你在系统弹窗中确认。");
     }
 
     private boolean launchXhsHomeScheme(Context context, String packageName) {
@@ -2407,7 +2406,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
     private void watchPlatformLaunch(String packageName) {
         cloneChoiceAppliedForLaunch = false;
-        associatedLaunchPromptClicked = false;
+        associatedLaunchConsentReported = false;
         clonePreferLeftThisLaunch = swipeRandom.nextBoolean();
         scheduleTargetEntryTimeout(packageName);
         scheduleTargetEntryProbes();

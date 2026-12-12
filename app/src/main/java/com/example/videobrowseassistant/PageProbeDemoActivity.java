@@ -48,7 +48,7 @@ public final class PageProbeDemoActivity extends Activity {
         Button button = ui.secondaryButton(resId);
         button.setContentDescription(description);
         button.setClickable(true);
-        button.setMinHeight(ui.dp(44));
+        button.setMinHeight(ui.dp(48));
         root.addView(button, ui.matchWrap(4));
     }
 }

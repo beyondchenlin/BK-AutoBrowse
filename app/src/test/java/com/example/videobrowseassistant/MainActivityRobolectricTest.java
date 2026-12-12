@@ -2,8 +2,10 @@ package com.example.videobrowseassistant;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import android.app.AlertDialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -67,6 +69,16 @@ public class MainActivityRobolectricTest {
 
         assertEquals(activity.getString(R.string.primary_enable_service), permission.getText().toString());
         permission.performClick();
+        AlertDialog disclosure = ShadowAlertDialog.getLatestAlertDialog();
+        assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+        disclosure.getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(activity.preferences().getBoolean(SessionKeys.ACCESSIBILITY_CONSENT, false));
+        assertNull(Shadows.shadowOf(activity).getNextStartedActivity());
+        permission.performClick();
+        ShadowAlertDialog.getLatestAlertDialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(activity.preferences().getBoolean(SessionKeys.ACCESSIBILITY_CONSENT, false));
         Intent next = Shadows.shadowOf(activity).getNextStartedActivity();
         assertEquals(Settings.ACTION_ACCESSIBILITY_SETTINGS, next.getAction());
 

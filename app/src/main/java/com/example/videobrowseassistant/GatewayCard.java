@@ -70,7 +70,7 @@ final class GatewayCard {
         card.addView(profileSpinner, ui.matchWrap(2));
 
         Button save = ui.secondaryButton(R.string.action_save_gateway);
-        save.setMinHeight(ui.dp(44));
+        save.setMinHeight(ui.dp(48));
         save.setOnClickListener(v -> saveConfiguration());
         card.addView(save, ui.matchWrap(10));
 

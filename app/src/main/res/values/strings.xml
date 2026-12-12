@@ -260,6 +260,10 @@
     <string name="review_platform">Research platform</string>
     <string name="review_open_platform">Open app</string>
     <string name="preview_automatic_pending">Automatic browsing awaits validation</string>
+    <string name="browse_accessibility_consent_title">Allow accessibility access for browsing?</string>
+    <string name="browse_accessibility_consent_message">When you start a browsing task, BK reads the active app and accessible controls to switch apps and swipe. In test builds the interaction switches can also let BK like, save, or send comments. Control information is processed on this device. If you separately enable content targeting, BK reads accessible page text. If you separately enable a model gateway, BK may send the current screen to that gateway when a task gets stuck. You can stop the task in BK or turn off the service in Android Settings.</string>
+    <string name="browse_accessibility_consent_accept">Allow and continue</string>
+    <string name="browse_accessibility_consent_required">Confirm accessibility access in BK first</string>
     <string name="review_note_label">Current content</string>
     <string name="review_note_hint">Share content or enter notes</string>
     <string name="review_topic_label">Keywords</string>

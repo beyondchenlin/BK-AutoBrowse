@@ -163,7 +163,7 @@ final class InteractionPage {
         card.addView(manualContextInput, ui.matchWrap(3));
 
         useManualContextButton = ui.secondaryButton(R.string.action_use_manual_context);
-        useManualContextButton.setMinHeight(ui.dp(44));
+        useManualContextButton.setMinHeight(ui.dp(48));
         useManualContextButton.setOnClickListener(v -> useManualContext());
         card.addView(useManualContextButton, ui.matchWrap(8));
 
@@ -173,12 +173,12 @@ final class InteractionPage {
         card.addView(generateButton, ui.matchWrap(12));
 
         randomPickButton = ui.secondaryButton(R.string.action_random_candidate);
-        randomPickButton.setMinHeight(ui.dp(44));
+        randomPickButton.setMinHeight(ui.dp(48));
         randomPickButton.setOnClickListener(v -> pickRandomCandidate());
         card.addView(randomPickButton, ui.matchWrap(8));
 
         resumeButton = ui.secondaryButton(R.string.action_resume_browsing);
-        resumeButton.setMinHeight(ui.dp(44));
+        resumeButton.setMinHeight(ui.dp(48));
         resumeButton.setOnClickListener(v -> resumeBrowsing());
         card.addView(resumeButton, ui.matchWrap(8));
 
@@ -215,6 +215,9 @@ final class InteractionPage {
             preferences.edit().putBoolean(EngagementSession.KEY_AUTO_COMMENT_ENABLED, isChecked).apply();
         });
         card.addView(autoCommentSwitch, ui.matchWrap(8));
+        UiKit.setVisible(autoLikeSwitch, BuildConfig.DEBUG);
+        UiKit.setVisible(autoFavoriteSwitch, BuildConfig.DEBUG);
+        UiKit.setVisible(autoCommentSwitch, BuildConfig.DEBUG);
         card.addView(ui.hint(R.string.comment_engagement_hint), ui.matchWrap(12));
         return card;
     }
@@ -402,7 +405,7 @@ final class InteractionPage {
             candidateCard.addView(text, ui.matchWrap(0));
             candidateCard.addView(ui.text(candidate.rationale, 11, R.color.text_secondary), ui.matchWrap(6));
             Button select = ui.secondaryButton(R.string.action_select_candidate);
-            select.setMinHeight(ui.dp(42));
+            select.setMinHeight(ui.dp(48));
             select.setContentDescription(ui.string(R.string.comment_candidate_select_description, index + 1));
             select.setOnClickListener(v -> prepareDraft(candidate));
             candidateCard.addView(select, ui.matchWrap(8));
