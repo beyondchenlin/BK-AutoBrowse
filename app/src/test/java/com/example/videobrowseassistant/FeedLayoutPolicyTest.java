@@ -93,6 +93,37 @@ public class FeedLayoutPolicyTest {
     }
 
     @Test
+    public void bilibiliRecognizesCompactCardsRatherThanSelectingWideHeader() {
+        List<FeedLayoutPolicy.Card> cards = Arrays.asList(
+                card(0, 0, 0, WIDTH, 1450, ""),
+                card(1, 24, 420, 520, 640, "左边视频"),
+                card(2, 556, 435, 1056, 655, "右边视频"));
+        FeedLayoutPolicy.Decision decision = FeedLayoutPolicy.classify(Platform.BILIBILI.packageName,
+                WIDTH, HEIGHT, cards, Collections.emptySet());
+        assertEquals(FeedLayoutPolicy.Kind.CARD_GRID, decision.kind);
+        assertEquals(1, decision.openSourceIndex);
+        assertFalse(decision.xhsColumnGrid);
+    }
+
+    @Test
+    public void detailNeedsContentEvidenceAndCommentsExtendTheReadingTime() {
+        assertFalse(ListReadingPolicy.confirmsDetail(FeedLayoutPolicy.Kind.UNKNOWN, true, false, false, false));
+        assertFalse(ListReadingPolicy.confirmsDetail(FeedLayoutPolicy.Kind.CARD_GRID, true, true, true, false));
+        assertFalse(ListReadingPolicy.confirmsDetail(FeedLayoutPolicy.Kind.UNKNOWN, true, true, true, true));
+        assertTrue(ListReadingPolicy.confirmsDetail(FeedLayoutPolicy.Kind.UNKNOWN, true, false, true, false));
+        assertTrue(ListReadingPolicy.explicitlyEmpty("评论 0"));
+        assertTrue(ListReadingPolicy.hasCommentCount("全部评论（12）"));
+        assertFalse(ListReadingPolicy.isCommentsHeading("评论 12"));
+        java.util.Random random = new java.util.Random(71);
+        for (int index = 0; index < 30; index++) {
+            int shorter = ListReadingPolicy.readingSeconds(false, random);
+            int longer = ListReadingPolicy.readingSeconds(true, random);
+            assertTrue(shorter >= 10 && shorter <= 16);
+            assertTrue(longer >= 18 && longer <= 28);
+        }
+    }
+
+    @Test
     public void onePartialPlayerIsNotTreatedAsAList() {
         FeedLayoutPolicy.Card player = card(0, 0, 120, WIDTH, 1080, "正在播放");
         FeedLayoutPolicy.Decision decision = FeedLayoutPolicy.classify(

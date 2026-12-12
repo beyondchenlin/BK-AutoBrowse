@@ -108,22 +108,24 @@ final class FeedLayoutPolicy {
         if (screenWidth < 200 || screenHeight < 400) {
             return Decision.unknown("screen too small");
         }
-        List<Card> content = contentCards(screenWidth, screenHeight, cards);
+        boolean listReading = ListReadingPolicy.appliesTo(packageName);
+        List<Card> content = contentCards(screenWidth, screenHeight, cards, listReading);
         if (content.isEmpty()) {
             return Decision.unknown("no content-sized cards");
         }
-        for (Card card : content) {
-            if (isFullscreen(card.bounds, screenWidth, screenHeight)) {
-                return new Decision(Kind.FULLSCREEN_PLAYER, -1, "",
-                        "one card covers the screen");
-            }
-        }
-        boolean xhsColumnGrid = Platform.REDNOTE.packageName.equals(packageName)
-                && isXhsColumnGrid(content, screenWidth);
-        if (xhsColumnGrid) {
+        boolean platformColumnGrid = listReading && isColumnGrid(content, screenWidth);
+        boolean xhsColumnGrid = platformColumnGrid && Platform.REDNOTE.packageName.equals(packageName);
+        if (platformColumnGrid) {
             content.removeIf(card -> !isColumnCard(card.bounds, screenWidth));
-        } else if (!isCardGrid(content, screenWidth, screenHeight)) {
-            return Decision.unknown("cards are not a side-by-side or stacked grid");
+        } else {
+            for (Card card : content) {
+                if (isFullscreen(card.bounds, screenWidth, screenHeight)) {
+                    return new Decision(Kind.FULLSCREEN_PLAYER, -1, "", "one card covers the screen");
+                }
+            }
+            if (!isCardGrid(content, screenWidth, screenHeight)) {
+                return Decision.unknown("cards are not a side-by-side or stacked grid");
+            }
         }
         Set<String> opened = openedKeys == null ? Collections.<String>emptySet() : openedKeys;
         List<Card> ordered = new ArrayList<>(content);
@@ -151,7 +153,8 @@ final class FeedLayoutPolicy {
         if (card == null || screenWidth <= 0 || screenHeight <= 0) {
             return "";
         }
-        String label = normalizeLabel(card.label);
+        String label = card.label.length() <= 48 ? normalizeLabel(card.label)
+                : card.label.toLowerCase(Locale.ROOT).trim();
         if (label.length() >= 4) {
             return "t:" + label;
         }
@@ -186,7 +189,7 @@ final class FeedLayoutPolicy {
                 && bounds.centerY() * 100 <= screenHeight * 14;
     }
 
-    private static List<Card> contentCards(int screenWidth, int screenHeight, List<Card> cards) {
+    private static List<Card> contentCards(int screenWidth, int screenHeight, List<Card> cards, boolean listReading) {
         List<Card> sized = new ArrayList<>();
         if (cards == null) {
             return sized;
@@ -207,7 +210,9 @@ final class FeedLayoutPolicy {
                     card.bounds, screenWidth, screenHeight, card.label)) {
                 continue;
             }
-            if (isContentSized(card.bounds, screenWidth, screenHeight)) {
+            if (isContentSized(card.bounds, screenWidth, screenHeight)
+                    || listReading && isColumnCard(card.bounds, screenWidth)
+                    && card.bounds.height() * 100 >= screenHeight * 8) {
                 sized.add(card);
             }
         }
@@ -273,7 +278,7 @@ final class FeedLayoutPolicy {
         return false;
     }
 
-    private static boolean isXhsColumnGrid(List<Card> cards, int screenWidth) {
+    private static boolean isColumnGrid(List<Card> cards, int screenWidth) {
         int midpoint = screenWidth / 2;
         for (Card left : cards) {
             if (!isColumnCard(left.bounds, screenWidth) || left.bounds.centerX() >= midpoint) {

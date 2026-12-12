@@ -16,6 +16,79 @@ final class FeedLayoutActions {
     private static final int MAX_NODES = 180;
     private static final int MAX_DEPTH = 12;
 
+    static final class ReadingControls {
+        boolean sensitive;
+        boolean playback;
+        boolean commentsHeading;
+        boolean commentsEmpty;
+        boolean commentsCounted;
+        AccessibilityNodeInfo commentEntry;
+        AccessibilityNodeInfo closeComments;
+        AccessibilityNodeInfo commentScroll;
+        private int entries;
+        private int closes;
+        private final Rect headingBounds = new Rect();
+        private final List<AccessibilityNodeInfo> scrolls = new ArrayList<>();
+
+        void observe(AccessibilityNodeInfo node, Rect bounds, String label, boolean click) {
+            sensitive |= node.isPassword() || "验证码".equals(label) || "立即支付".equals(label)
+                    || "确认支付".equals(label) || "发送消息".equals(label) || "立即登录".equals(label);
+            playback |= ListReadingPolicy.isPlayback(label);
+            commentsEmpty |= ListReadingPolicy.explicitlyEmpty(label);
+            commentsCounted |= ListReadingPolicy.hasCommentCount(label);
+            if (ListReadingPolicy.isCommentsHeading(label)) {
+                commentsHeading = true;
+                if (headingBounds.isEmpty()) {
+                    headingBounds.set(bounds);
+                }
+            }
+            if (click && !node.isEditable() && !node.isPassword()) {
+                if (EngagementLabels.classify(label, null).kind == EngagementLabels.Kind.COMMENT_OPEN
+                        && !ListReadingPolicy.isCommentsHeading(label)) {
+                    ContentScanner.recycle(commentEntry);
+                    commentEntry = ++entries == 1 ? AccessibilityNodeInfo.obtain(node) : null;
+                }
+                if (ListReadingPolicy.isCloseComments(label)) {
+                    ContentScanner.recycle(closeComments);
+                    closeComments = ++closes == 1 ? AccessibilityNodeInfo.obtain(node) : null;
+                }
+            }
+            if (node.isEnabled() && node.isScrollable()
+                    && node.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)) {
+                scrolls.add(AccessibilityNodeInfo.obtain(node));
+            }
+        }
+
+        void finish(int screenHeight) {
+            Rect bounds = new Rect();
+            int smallestHeight = Integer.MAX_VALUE;
+            for (AccessibilityNodeInfo node : scrolls) {
+                node.getBoundsInScreen(bounds);
+                int x = headingBounds.centerX();
+                int gap = bounds.top - headingBounds.bottom;
+                if (!headingBounds.isEmpty() && x >= bounds.left && x < bounds.right
+                        && bounds.bottom > headingBounds.bottom && gap <= screenHeight / 10
+                        && bounds.height() >= screenHeight / 8 && bounds.height() < smallestHeight) {
+                    smallestHeight = bounds.height();
+                    ContentScanner.recycle(commentScroll);
+                    commentScroll = AccessibilityNodeInfo.obtain(node);
+                }
+                ContentScanner.recycle(node);
+            }
+            scrolls.clear();
+        }
+
+        void recycle() {
+            ContentScanner.recycle(commentEntry);
+            ContentScanner.recycle(closeComments);
+            ContentScanner.recycle(commentScroll);
+        }
+
+        boolean hasCommentsControl() {
+            return commentsHeading || commentsEmpty || commentEntry != null;
+        }
+    }
+
     static final class Snapshot {
         final int screenWidth;
         final int screenHeight;
@@ -24,10 +97,11 @@ final class FeedLayoutActions {
         final AccessibilityNodeInfo labeledBack;
         final AccessibilityNodeInfo topLeft;
         final boolean commentSheetOpen;
+        final ReadingControls reading;
 
         Snapshot(int screenWidth, int screenHeight, List<FeedLayoutPolicy.Card> cards,
                  List<AccessibilityNodeInfo> nodes, AccessibilityNodeInfo labeledBack,
-                 AccessibilityNodeInfo topLeft, boolean commentSheetOpen) {
+                 AccessibilityNodeInfo topLeft, boolean commentSheetOpen, ReadingControls reading) {
             this.screenWidth = screenWidth;
             this.screenHeight = screenHeight;
             this.cards = cards;
@@ -35,10 +109,11 @@ final class FeedLayoutActions {
             this.labeledBack = labeledBack;
             this.topLeft = topLeft;
             this.commentSheetOpen = commentSheetOpen;
+            this.reading = reading;
         }
 
         static Snapshot empty() {
-            return new Snapshot(0, 0, new ArrayList<>(), new ArrayList<>(), null, null, false);
+            return new Snapshot(0, 0, new ArrayList<>(), new ArrayList<>(), null, null, false, new ReadingControls());
         }
 
         void recycle() {
@@ -48,6 +123,7 @@ final class FeedLayoutActions {
             nodes.clear();
             ContentScanner.recycle(labeledBack);
             ContentScanner.recycle(topLeft);
+            reading.recycle();
         }
     }
 
@@ -68,6 +144,9 @@ final class FeedLayoutActions {
         AccessibilityNodeInfo labeledBack = null;
         AccessibilityNodeInfo topLeft = null;
         boolean commentSheetOpen = false;
+        boolean listReading = ListReadingPolicy.appliesTo(expectedPackage);
+        ReadingControls reading = new ReadingControls();
+        int windowId = root.getWindowId();
         Deque<AccessibilityNodeInfo> pending = new ArrayDeque<>();
         Deque<Integer> depths = new ArrayDeque<>();
         pending.add(AccessibilityNodeInfo.obtain(root));
@@ -79,7 +158,7 @@ final class FeedLayoutActions {
             int depth = depths.removeFirst();
             visited++;
             try {
-                if (node.getPackageName() == null
+                if (node.getWindowId() != windowId || node.getPackageName() == null
                         || !expectedPackage.contentEquals(node.getPackageName())
                         || !node.isVisibleToUser()) {
                     continue;
@@ -91,7 +170,13 @@ final class FeedLayoutActions {
                 FeedLayoutPolicy.Bounds box = new FeedLayoutPolicy.Bounds(
                         bounds.left, bounds.top, bounds.right, bounds.bottom);
                 String label = labelOf(node);
-                if (labeledBack == null && node.isClickable()
+                boolean advertisedClick = node.getActionList()
+                        .contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+                boolean actionClick = node.isEnabled() && (advertisedClick || !listReading && node.isClickable());
+                if (listReading) {
+                    reading.observe(node, bounds, FeedLayoutPolicy.normalizeLabel(label), actionClick);
+                }
+                if (labeledBack == null && actionClick
                         && ListDetailNavigationPolicy.isBackLabel(label)) {
                     labeledBack = AccessibilityNodeInfo.obtain(node);
                 }
@@ -100,8 +185,6 @@ final class FeedLayoutActions {
                         && !ListDetailNavigationPolicy.isBackLabel(label)) {
                     topLeft = AccessibilityNodeInfo.obtain(node);
                 }
-                boolean actionClick = node.isClickable()
-                        || node.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
                 CharSequence className = node.getClassName();
                 boolean xhsImageCard = Platform.REDNOTE.packageName.equals(expectedPackage)
                         && className != null && "android.widget.ImageView".contentEquals(className)
@@ -130,8 +213,9 @@ final class FeedLayoutActions {
         while (!pending.isEmpty()) {
             ContentScanner.recycle(pending.removeFirst());
         }
+        reading.finish(screen.height());
         Snapshot snapshot = new Snapshot(screen.width(), screen.height(), cards, nodes,
-                labeledBack, topLeft, commentSheetOpen);
+                labeledBack, topLeft, commentSheetOpen, reading);
         if (budget.hasTime()) {
             return snapshot;
         }
@@ -166,7 +250,7 @@ final class FeedLayoutActions {
 
     private static String labelOf(AccessibilityNodeInfo node) {
         CharSequence description = node.getContentDescription();
-        if (description != null && description.length() > 0 && description.length() <= 48) {
+        if (description != null && description.length() > 0 && description.length() <= 256) {
             return description.toString();
         }
         if (!node.isEditable()) {

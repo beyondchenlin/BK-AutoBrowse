@@ -359,14 +359,136 @@ public class PlatformEntryTest {
         service.onSessionCommand(SessionCommands.Command.SESSION_STARTED);
     }
 
+    @Test
+    public void bilibiliGridCountsOnlyAfterDetailAndCommentsHaveBeenReadAndReturned() {
+        assertListDetailReadsComments(Platform.BILIBILI, false);
+    }
+
+    @Test
+    public void xiaohongshuClosesTheOpenedCommentPanelBeforeReturningToTheGrid() {
+        assertListDetailReadsComments(Platform.REDNOTE, true);
+    }
+
+    @Test
+    public void unrecognizedXiaohongshuPageDoesNotFallThroughToCountedSwipes() {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        try {
+            String target = Platform.REDNOTE.packageName;
+            startSession(service, target);
+            service.foreground = target;
+            notifyWindowChange(service, target);
+            Shadows.shadowOf(service).setCanDispatchGestures(true);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5));
+
+            assertTrue(Diagnostics.all(service).contains("未识别到列表卡片或可浏览的全屏播放页"));
+            assertEquals(0, Shadows.shadowOf(service).getGesturesDispatched().size());
+            assertFalse(Diagnostics.all(service).contains("本条计入已刷"));
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void assertListDetailReadsComments(Platform platform, boolean separatePanel) {
+        ServiceController<WindowService> controller = Robolectric.buildService(WindowService.class).create();
+        WindowService service = controller.get();
+        String target = platform.packageName;
+        AccessibilityNodeInfo grid = pageNode(target, "", new Rect(0, 0, 1080, 1920));
+        AccessibilityNodeInfo detail = pageNode(target, "", new Rect(0, 0, 1080, 1920));
+        AccessibilityNodeInfo panel = pageNode(target, "", new Rect(0, 0, 1080, 1920));
+        AccessibilityNodeInfo first = pageNode(target, "打开第一条视频", new Rect(20, 220, 520, 490));
+        AccessibilityNodeInfo second = pageNode(target, "打开第二条视频", new Rect(560, 220, 1060, 490));
+        AccessibilityNodeInfo back = pageNode(target, "返回", new Rect(10, 30, 100, 120));
+        AccessibilityNodeInfo commentEntry = pageNode(target, "评论 12", new Rect(20, 1500, 150, 1670));
+        AccessibilityNodeInfo close = pageNode(target, "关闭评论", new Rect(900, 900, 1060, 950));
+        AccessibilityNodeInfo heading = pageNode(target, "全部评论（12）", new Rect(5, 900, 400, 950));
+        AccessibilityNodeInfo comments = pageNode(target, "", new Rect(0, 950, 1080, 1800));
+        int[] scrolls = {0};
+        try {
+            addClick(first, () -> service.page = detail);
+            addClick(second, () -> service.page = detail);
+            addClick(back, () -> service.page = grid);
+            comments.setScrollable(true);
+            comments.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+            Shadows.shadowOf(comments).setOnPerformActionListener((action, args) -> {
+                if (action != AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) {
+                    return false;
+                }
+                scrolls[0]++;
+                return true;
+            });
+            Shadows.shadowOf(grid).addChild(first);
+            Shadows.shadowOf(grid).addChild(second);
+            Shadows.shadowOf(detail).addChild(back);
+            AccessibilityNodeInfo commentsPage = separatePanel ? panel : detail;
+            Shadows.shadowOf(commentsPage).addChild(heading);
+            Shadows.shadowOf(commentsPage).addChild(comments);
+            if (separatePanel) {
+                addClick(commentEntry, () -> service.page = panel);
+                addClick(close, () -> service.page = detail);
+                Shadows.shadowOf(detail).addChild(commentEntry);
+                Shadows.shadowOf(panel).addChild(close);
+            }
+            startSession(service, target);
+            service.foreground = target;
+            service.page = grid;
+            notifyWindowChange(service, target);
+
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(4));
+            assertTrue(Diagnostics.all(service).contains("已确认进入列表详情"));
+            assertEquals(1, scrolls[0]);
+            assertFalse(Diagnostics.all(service).contains("本条计入已刷"));
+
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(30));
+            assertTrue(Diagnostics.all(service).contains("已从列表详情返回，本条计入已刷 1/2"));
+            if (separatePanel) {
+                assertTrue(Diagnostics.all(service).contains("已请求关闭评论区"));
+            }
+            assertFalse(Diagnostics.all(service).contains("上滑手势已完成"));
+        } finally {
+            controller.destroy();
+            for (AccessibilityNodeInfo node : List.of(grid, detail, panel,
+                    first, second, back, heading, comments, commentEntry, close)) {
+                ContentScanner.recycle(node);
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static AccessibilityNodeInfo pageNode(String target, String label, Rect bounds) {
+        AccessibilityNodeInfo node = AccessibilityNodeInfo.obtain();
+        node.setPackageName(target);
+        node.setContentDescription(label);
+        node.setBoundsInScreen(bounds);
+        node.setVisibleToUser(true);
+        node.setEnabled(true);
+        return node;
+    }
+
+    private static void addClick(AccessibilityNodeInfo node, Runnable submit) {
+        node.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+        Shadows.shadowOf(node).setOnPerformActionListener((action, args) -> {
+            if (action != AccessibilityNodeInfo.ACTION_CLICK) {
+                return false;
+            }
+            submit.run();
+            return true;
+        });
+    }
+
     public static class WindowService extends AutoSwipeAccessibilityService {
         private String foreground;
         private int rootReads;
+        private AccessibilityNodeInfo page;
 
         @Override
         @SuppressWarnings("deprecation")
         public AccessibilityNodeInfo getRootInActiveWindow() {
             rootReads++;
+            if (page != null) {
+                return AccessibilityNodeInfo.obtain(page);
+            }
             AccessibilityNodeInfo root = AccessibilityNodeInfo.obtain();
             root.setPackageName(foreground);
             root.setBoundsInScreen(new Rect(0, 0, 1080, 1920));

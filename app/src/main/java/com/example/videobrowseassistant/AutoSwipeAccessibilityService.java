@@ -106,6 +106,12 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
     private final LinkedHashSet<String> openedListCardKeys = new LinkedHashSet<>();
     private boolean watchingListDetail;
     private boolean listEntryInFlight;
+    private boolean listGridSeen;
+    private boolean listCommentsRequested;
+    private boolean listReadingWaited;
+    private int listEntryChecks;
+    private int listLayoutMisses;
+    private int listReturnChecks;
     private boolean skipListProbeForCurrentVideo;
     private boolean foregroundLaunchTried;
     /** One Xiaohongshu home-scheme try after the launcher-style retry still did not arrive. */
@@ -147,7 +153,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             if (!firstSwipeDelayElapsed) {
                 firstSwipeDelayElapsed = true;
                 Diagnostics.info(this, Platform.labelFor(runner.targetPackage())
-                        + " 首次上滑等待已到，开始检查窗口和页面。");
+                        + (usesListReading() ? " 开始检查列表和内容详情。"
+                        : " 首次上滑等待已到，开始检查窗口和页面。"));
             }
             beginEngagementOrSwipe();
         }
@@ -536,6 +543,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         // List inspection happens on the swipe timer. Content events only keep work scheduled.
         if (runner.targetingEnabled()) {
             scheduleContentAnalysis(CONTENT_ANALYSIS_DELAY_MS);
+        } else if (enteredTarget && usesListReading() && !watchingListDetail && !listEntryInFlight) {
+            waitForListStep(1_000L);
         } else {
             int delaySeconds = scheduleRandomSwipe();
             if (enteredTarget && delaySeconds > 0) {
@@ -977,7 +986,7 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
 
     /** Selects a fresh, inclusive 10–30 second delay for each video transition. */
     private int scheduleRandomSwipe() {
-        if (!canAct() || !SwipeSchedulePolicy.allowsSchedulingSwipeWait(
+        if (!canAct() || listEntryInFlight || listBackMayExit || !SwipeSchedulePolicy.allowsSchedulingSwipeWait(
                 swipeScheduled, engagementBusy, engagementScheduled,
                 runner.needsContentDecision())) {
             return 0;
@@ -1177,6 +1186,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             rearmSwipeIfTargetStillVisible();
             return;
         }
+        if (watchingListDetail && usesListReading()) {
+            continueListReading();
+            return;
+        }
         // Before arranging engagement / swipe: click a listed dismiss button if present.
         // Do not wire handlePageState DIALOG stop into this loop; on failure keep existing
         // 90s / 3-gesture anomaly paths.
@@ -1242,8 +1255,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return;
         }
         if (!watchingListDetail && !skipListProbeForCurrentVideo) {
-            tryEnterListCard();
-            if (listEntryInFlight || gestureInFlight) {
+            boolean listHandled = tryEnterListCard();
+            if (listEntryInFlight || gestureInFlight || usesListReading() && listHandled) {
                 return;
             }
         }
@@ -1941,6 +1954,12 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         cancelTargetDepartureCheck();
         watchingListDetail = false;
         listEntryInFlight = false;
+        listGridSeen = false;
+        listCommentsRequested = false;
+        listReadingWaited = false;
+        listEntryChecks = 0;
+        listLayoutMisses = 0;
+        listReturnChecks = 0;
         skipListProbeForCurrentVideo = false;
         listScrollsWithoutCard = 0;
         listReturnAttempts = 0;
@@ -1965,31 +1984,67 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         if (runner == null || !canAct() || listEntryInFlight || watchingListDetail) {
             return false;
         }
+        boolean readDetails = usesListReading();
         if (dismissPublishSheetBeforeListPath()) {
             // Sheet present: 取消 was the only click considered. No card open, no list scroll,
             // and the feed swipe is not blocked, so counting and platform advance continue.
+            if (readDetails) {
+                waitForListStep(700L);
+                return true;
+            }
             return PublishSheetListPathPolicy.listPathTakesOverAfterPublishSheet();
         }
         FeedLayoutActions.Snapshot snapshot = inspectFeed();
         try {
             FeedLayoutPolicy.Decision decision = FeedLayoutPolicy.classify(runner.targetPackage(),
                     snapshot.screenWidth, snapshot.screenHeight, snapshot.cards, openedListCardKeys);
+            if (readDetails && snapshot.reading.sensitive) {
+                handlePlatformException("列表浏览遇到登录、验证或其他敏感页面");
+                return true;
+            }
+            if (readDetails && decision.kind != FeedLayoutPolicy.Kind.CARD_GRID) {
+                if (!listGridSeen && decision.kind == FeedLayoutPolicy.Kind.FULLSCREEN_PLAYER
+                        && (snapshot.reading.playback || snapshot.reading.hasCommentsControl())) {
+                    return false;
+                }
+                retryUnconfirmedList("未识别到列表卡片或可浏览的全屏播放页");
+                return true;
+            }
+            if (readDetails) {
+                listGridSeen = true;
+                listLayoutMisses = 0;
+            }
             ListSwipeGatePolicy.Action gate = ListSwipeGatePolicy.choose(
                     decision.kind, decision.openSourceIndex, listScrollsWithoutCard);
             if (gate == ListSwipeGatePolicy.Action.FALL_THROUGH) {
+                if (readDetails) {
+                    handlePlatformException("列表已滚动查找，仍未找到新的可打开卡片");
+                    return true;
+                }
                 return false;
             }
             if (gate == ListSwipeGatePolicy.Action.OPEN_CARD) {
+                if (readDetails && !decision.openKey.isEmpty()) {
+                    openedListCardKeys.add(decision.openKey);
+                }
                 if (!FeedLayoutActions.clickCard(snapshot, decision.openSourceIndex)
                         && (!decision.xhsColumnGrid || !tapXhsColumnCard(snapshot, decision.openSourceIndex))) {
+                    if (readDetails) {
+                        Diagnostics.info(this, "卡片未接受打开，尝试下一个候选。");
+                        waitForListStep(600L);
+                        return true;
+                    }
                     Diagnostics.info(this, "列表卡片点击未被接受，继续原来的上滑，避免卡住无法切平台。");
                     return ListSwipeGatePolicy.blocksSwipeAfterFailedOpen();
                 }
-                if (!decision.openKey.isEmpty()) {
+                if (!readDetails && !decision.openKey.isEmpty()) {
                     openedListCardKeys.add(decision.openKey);
                 }
                 listEntryInFlight = true;
-                listScrollsWithoutCard = 0;
+                listEntryChecks = 0;
+                if (!readDetails) {
+                    listScrollsWithoutCard = 0;
+                }
                 handler.postDelayed(confirmListEntryRunnable, 800L);
                 Diagnostics.info(this, "已请求打开列表卡片，等待确认详情页。");
                 return true;
@@ -1998,11 +2053,36 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             listScrollsWithoutCard++;
             if (!dispatchUncountedListScroll()) {
                 listScrollsWithoutCard = Math.max(0, listScrollsWithoutCard - 1);
+                if (readDetails) {
+                    handlePlatformException("列表滚动未被系统接受");
+                    return true;
+                }
                 return false;
             }
             return true;
         } finally {
             snapshot.recycle();
+        }
+    }
+
+    private boolean usesListReading() {
+        return runner != null && ListReadingPolicy.appliesTo(runner.targetPackage());
+    }
+
+    private void waitForListStep(long delayMs) {
+        if (canAct()) {
+            handler.removeCallbacks(swipeRunnable);
+            swipeScheduled = true;
+            handler.postDelayed(swipeRunnable, delayMs);
+        }
+    }
+
+    private void retryUnconfirmedList(String reason) {
+        if (++listLayoutMisses >= ListReadingPolicy.MAX_ENTRY_CHECKS) {
+            handlePlatformException(reason);
+        } else {
+            Diagnostics.info(this, Platform.labelFor(runner.targetPackage()) + " " + reason + "，稍后重新识别。");
+            waitForListStep(1_200L);
         }
     }
 
@@ -2045,6 +2125,25 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         try {
             FeedLayoutPolicy.Decision decision = FeedLayoutPolicy.classify(runner.targetPackage(),
                     snapshot.screenWidth, snapshot.screenHeight, snapshot.cards, openedListCardKeys);
+            if (usesListReading()) {
+                if (snapshot.reading.sensitive) {
+                    handlePlatformException("打开卡片后遇到登录、验证或其他敏感页面");
+                } else if (isConfirmedListDetail(snapshot, decision)) {
+                    watchingListDetail = true;
+                    listScrollsWithoutCard = 0;
+                    listReturnAttempts = 0;
+                    listCommentsRequested = false;
+                    listReadingWaited = false;
+                    Diagnostics.info(this, "已确认进入列表详情，开始停留浏览。");
+                    continueListReading(snapshot, decision);
+                } else if (++listEntryChecks < ListReadingPolicy.MAX_ENTRY_CHECKS) {
+                    listEntryInFlight = true;
+                    handler.postDelayed(confirmListEntryRunnable, 650L);
+                } else {
+                    retryUnconfirmedList("点开卡片后未确认内容详情，本条未计数");
+                }
+                return;
+            }
             boolean unconfirmedXhsDetail = Platform.REDNOTE.packageName.equals(runner.targetPackage())
                     && decision.kind == FeedLayoutPolicy.Kind.UNKNOWN
                     && snapshot.labeledBack == null && snapshot.topLeft == null;
@@ -2065,6 +2164,104 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         }
     }
 
+    private boolean isConfirmedListDetail(FeedLayoutActions.Snapshot snapshot, FeedLayoutPolicy.Decision layout) {
+        return ListReadingPolicy.confirmsDetail(layout.kind, snapshot.labeledBack != null,
+                snapshot.reading.playback, snapshot.reading.hasCommentsControl(), snapshot.reading.sensitive);
+    }
+
+    private void continueListReading() {
+        FeedLayoutActions.Snapshot snapshot = inspectFeed();
+        try {
+            FeedLayoutPolicy.Decision layout = FeedLayoutPolicy.classify(runner.targetPackage(),
+                    snapshot.screenWidth, snapshot.screenHeight, snapshot.cards, openedListCardKeys);
+            continueListReading(snapshot, layout);
+        } finally {
+            snapshot.recycle();
+        }
+    }
+
+    private void continueListReading(FeedLayoutActions.Snapshot snapshot, FeedLayoutPolicy.Decision layout) {
+        FeedLayoutActions.ReadingControls reading = snapshot.reading;
+        if (snapshot.screenWidth == 0) {
+            checkPossibleTargetDeparture("详情浏览时未能读取目标窗口");
+            return;
+        }
+        if (reading.sensitive) {
+            handlePlatformException("详情浏览遇到登录、验证或其他敏感页面");
+            return;
+        }
+        if (listCommentsRequested) {
+            continueListComments(snapshot, layout);
+            return;
+        }
+        if (!isConfirmedListDetail(snapshot, layout)) {
+            if (layout.kind == FeedLayoutPolicy.Kind.CARD_GRID) {
+                watchingListDetail = false;
+                waitForListStep(650L);
+            } else {
+                handlePlatformException("详情页已变化，本条未计数");
+            }
+            return;
+        }
+        if (listReadingWaited) {
+            listReturnChecks = 0;
+            if (!beginReturnFromListDetail()) {
+                handlePlatformException("找不到可确认的返回路径，本条未计数");
+            }
+            return;
+        }
+        if (!reading.commentsHeading && !reading.commentsEmpty && reading.commentEntry != null
+                && EngagementActions.click(reading.commentEntry)) {
+            listCommentsRequested = true;
+            listEntryChecks = 0;
+            waitForListStep(850L);
+            return;
+        }
+        waitOnListContent(reading);
+    }
+
+    private void continueListComments(FeedLayoutActions.Snapshot snapshot, FeedLayoutPolicy.Decision layout) {
+        FeedLayoutActions.ReadingControls reading = snapshot.reading;
+        if (!reading.commentsHeading && !reading.commentsEmpty) {
+            if (++listEntryChecks < ListReadingPolicy.MAX_ENTRY_CHECKS) {
+                waitForListStep(700L);
+            } else if (isConfirmedListDetail(snapshot, layout)) {
+                listCommentsRequested = false;
+                waitOnListContent(reading);
+            } else {
+                handlePlatformException("打开评论后未确认评论区或内容详情，本条未计数");
+            }
+            return;
+        }
+        if (!listReadingWaited) {
+            waitOnListContent(reading);
+            return;
+        }
+        // Undo only the read-only comments entry opened by this session, with explicit comment
+        // evidence and no focused input. The existing automatic comment composer stays separate.
+        boolean closed = EngagementActions.click(reading.closeComments)
+                || !snapshot.commentSheetOpen && isTargetWindowActive() && performGlobalAction(GLOBAL_ACTION_BACK);
+        if (!closed) {
+            handlePlatformException("评论区没有可确认的关闭路径，本条未计数");
+            return;
+        }
+        listCommentsRequested = false;
+        Diagnostics.info(this, "已请求关闭评论区，等待回到内容详情。");
+        waitForListStep(900L);
+    }
+
+    private void waitOnListContent(FeedLayoutActions.ReadingControls reading) {
+        boolean hasComments = !reading.commentsEmpty
+                && (reading.commentsCounted || reading.commentsHeading && reading.commentScroll != null);
+        boolean scrolled = hasComments && reading.commentScroll != null
+                && reading.commentScroll.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+        int seconds = ListReadingPolicy.readingSeconds(hasComments, swipeRandom);
+        listReadingWaited = true;
+        Diagnostics.info(this, (scrolled ? "已向下浏览评论，" : hasComments ? "已看到评论区，" : "正在浏览详情，")
+                + "停留 " + seconds + " 秒。");
+        waitForListStep(seconds * 1_000L);
+    }
+
     /** @return true when a return toward the list was started and the swipe must wait */
     private boolean beginReturnFromListDetail() {
         if (dismissPublishSheetBeforeListPath()) {
@@ -2078,9 +2275,13 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                     snapshot.screenWidth, snapshot.screenHeight, snapshot.cards, openedListCardKeys);
             boolean stillGrid = layout.kind == FeedLayoutPolicy.Kind.CARD_GRID;
             boolean fullscreen = layout.kind == FeedLayoutPolicy.Kind.FULLSCREEN_PLAYER;
+            boolean readDetails = usesListReading();
+            if (readDetails && !isConfirmedListDetail(snapshot, layout)) {
+                return false;
+            }
             ListDetailNavigationPolicy.Action action = ListDetailNavigationPolicy.choose(
                     true, stillGrid, fullscreen, snapshot.labeledBack != null,
-                    snapshot.topLeft != null, snapshot.commentSheetOpen, listReturnAttempts);
+                    !readDetails && snapshot.topLeft != null, snapshot.commentSheetOpen, listReturnAttempts);
             if (action == ListDetailNavigationPolicy.Action.NONE) {
                 if (stillGrid) {
                     watchingListDetail = false;
@@ -2134,7 +2335,6 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             }
             return;
         }
-        listBackMayExit = false;
         FeedLayoutActions.Snapshot snapshot = inspectFeed();
         boolean backOnGrid = false;
         try {
@@ -2145,11 +2345,21 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             snapshot.recycle();
         }
         if (!backOnGrid) {
+            if (usesListReading()) {
+                if (++listReturnChecks < ListReadingPolicy.MAX_ENTRY_CHECKS) {
+                    handler.postDelayed(verifyListReturnRunnable, 700L);
+                } else {
+                    handlePlatformException("返回后未确认列表，本条未计数");
+                }
+                return;
+            }
+            listBackMayExit = false;
             watchingListDetail = false;
             listReturnAttempts = 0;
             scheduleNext();
             return;
         }
+        listBackMayExit = false;
         watchingListDetail = false;
         listReturnAttempts = 0;
         boolean countsAsMatch = runner.pendingSwipeCountsAsMatch();
@@ -2220,6 +2430,9 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
                 }
                 gestureInFlight = false;
                 if (canAct() && !watchingListDetail) {
+                    if (usesListReading()) {
+                        openedListCardKeys.removeIf(key -> key.startsWith("p:"));
+                    }
                     tryEnterListCard();
                     if (!swipeScheduled) {
                         scheduleNext();
@@ -2250,7 +2463,8 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
             return FeedLayoutActions.Snapshot.empty();
         }
         AccessibilityReadBudget budget = new AccessibilityReadBudget();
-        AccessibilityNodeInfo root = obtainTargetApplicationRoot(budget);
+        AccessibilityNodeInfo root = usesListReading() ? obtainActiveTargetApplicationRoot(runner.targetPackage())
+                : obtainTargetApplicationRoot(budget);
         try {
             FeedLayoutActions.Snapshot snapshot = FeedLayoutActions.collect(root, runner.targetPackage(), budget);
             if (!budget.hasTime()) {
@@ -2422,6 +2636,10 @@ public class AutoSwipeAccessibilityService extends AccessibilityService
         }
         if (VisionClickPolicy.keepWaitingForUser(targetInForeground,
                 InteractionSession.isPaused(preferences))) {
+            return;
+        }
+        if (usesListReading() && (listGridSeen || watchingListDetail)) {
+            handlePlatformException(reason);
             return;
         }
         ModelGatewayConfig.Config config = ModelGatewayConfig.savedConfig(preferences);
